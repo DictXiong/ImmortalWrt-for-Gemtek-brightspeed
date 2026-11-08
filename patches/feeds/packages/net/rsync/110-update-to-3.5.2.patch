@@ -1,0 +1,37 @@
+From 89bfc0de1a0962b1ebed9596d9ac4be8e9f299dc Mon Sep 17 00:00:00 2001
+From: Ivan Pavlov <AuthorReflex@gmail.com>
+Date: Sun, 8 Nov 2026 22:43:47 +0300
+Subject: [PATCH] rsync: update to 3.5.2
+
+Fixes: CVE-2026-119741
+Changelog:  https://download.samba.org/pub/rsync/NEWS#3.5.2
+
+Signed-off-by: Ivan Pavlov <AuthorReflex@gmail.com>
+
+Upstream-commit: https://github.com/immortalwrt/packages/commit/1cc5d4c5b8b6e57fde9dac55ab9e3367407b0160
+---
+ net/rsync/Makefile | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/net/rsync/Makefile b/net/rsync/Makefile
+index 44344d514..2b7a6da61 100644
+--- a/net/rsync/Makefile
++++ b/net/rsync/Makefile
+@@ -8,12 +8,12 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=rsync
+-PKG_VERSION:=3.5.1
++PKG_VERSION:=3.5.2
+ PKG_RELEASE:=1
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+ PKG_SOURCE_URL:=https://download.samba.org/pub/$(PKG_NAME)/src
+-PKG_HASH:=c55f9c9dc10fb8bec397b399a0fdded53cc9a2d8e30891bb0d63724d25c37bef
++PKG_HASH:=a10d591825251e070f74c98df3daad195def4ed81b4a2de16169026aea33f6c8
+ 
+ PKG_MAINTAINER:=Maxim Storchak <m.storchak@gmail.com>
+ PKG_LICENSE:=GPL-3.0-or-later
+-- 
+2.56.1
+
