@@ -1,0 +1,71 @@
+From aa64ae5c7b601bfab1cb4dafb9da7b9efdaec8df Mon Sep 17 00:00:00 2001
+From: Josef Schlehofer <pepe.schlehofer@gmail.com>
+Date: Sat, 14 Nov 2026 04:23:31 +0100
+Subject: [PATCH] git: update to 2.50.2
+
+Fixes:
+  - CVE-2026-105437
+  - CVE-2026-111760
+  - CVE-2026-113408
+  - CVE-2026-114466
+  - CVE-2026-114467
+  - CVE-2026-114469
+
+Refresh patches.
+
+Signed-off-by: Josef Schlehofer <pepe.schlehofer@gmail.com>
+
+Upstream-commit: https://github.com/immortalwrt/packages/commit/6a7c887861d10a16f6ccbcdeb7f4e33775dd06a0
+---
+ net/git/Makefile                                | 4 ++--
+ net/git/patches/200-imapsend_without_curl.patch | 2 +-
+ net/git/patches/300-openssl-deprecated.patch    | 2 +-
+ 3 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/net/git/Makefile b/net/git/Makefile
+index c62deea73..3bfccf48b 100644
+--- a/net/git/Makefile
++++ b/net/git/Makefile
+@@ -8,12 +8,12 @@
+ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=git
+-PKG_VERSION:=2.50.1
++PKG_VERSION:=2.50.2
+ PKG_RELEASE:=1
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
+ PKG_SOURCE_URL:=@KERNEL/software/scm/git/
+-PKG_HASH:=7e3e6c36decbd8f1eedd14d42db6674be03671c2204864befa2a41756c5c8fc4
++PKG_HASH:=b9d6be0e286803466f998ced664566de3368534eca7eda6d5d9358e40f55c151
+ 
+ PKG_LICENSE:=GPL-2.0-or-later
+ PKG_LICENSE_FILES:=COPYING
+diff --git a/net/git/patches/200-imapsend_without_curl.patch b/net/git/patches/200-imapsend_without_curl.patch
+index a0c02a24b..9a8fd01fe 100644
+--- a/net/git/patches/200-imapsend_without_curl.patch
++++ b/net/git/patches/200-imapsend_without_curl.patch
+@@ -1,6 +1,6 @@
+ --- a/Makefile
+ +++ b/Makefile
+-@@ -1685,7 +1685,7 @@ else
++@@ -1724,7 +1724,7 @@ else
+          endif
+  	curl_check := $(shell (echo 072200; $(CURL_CONFIG) --vernum | sed -e '/^70[BC]/s/^/0/') 2>/dev/null | sort -r | sed -ne 2p)
+          ifeq "$(curl_check)" "072200"
+diff --git a/net/git/patches/300-openssl-deprecated.patch b/net/git/patches/300-openssl-deprecated.patch
+index 67916d764..ce4d9975a 100644
+--- a/net/git/patches/300-openssl-deprecated.patch
++++ b/net/git/patches/300-openssl-deprecated.patch
+@@ -14,7 +14,7 @@ Signed-off-by: Rosen Penev <rosenp@gmail.com>
+ 
+ --- a/imap-send.c
+ +++ b/imap-send.c
+-@@ -263,8 +263,10 @@ static int ssl_socket_connect(struct ima
++@@ -276,8 +276,10 @@ static int ssl_socket_connect(struct ima
+  	int ret;
+  	X509 *cert;
+  
+-- 
+2.56.1
+
