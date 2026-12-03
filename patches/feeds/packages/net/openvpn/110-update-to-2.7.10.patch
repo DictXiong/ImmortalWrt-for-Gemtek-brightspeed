@@ -1,0 +1,56 @@
+From fc48ac5bac892de18ccf127700de69efd2d4601d Mon Sep 17 00:00:00 2001
+From: Sander van Deijck <sander@vandeijck.com>
+Date: Thu, 3 Dec 2026 02:39:14 +0100
+Subject: [PATCH] openvpn: update to 2.7.10
+
+Update the OpenVPN package to 2.7.10
+
+For changes, see:
+https://github.com/OpenVPN/openvpn/blob/v2.7.10/Changes.md
+
+Signed-off-by: Sander van Deijck <sander@vandeijck.com>
+
+Upstream-commit: https://github.com/immortalwrt/packages/commit/33e4892205b3fa1b6a17042bd242a9b94bde4b10
+
+Update directly from 2.7.7 on the frozen feed. Retain its existing OpenVPN variants and configuration semantics.
+---
+ net/openvpn/Makefile                                          | 4 ++--
+ .../patches/100-mbedtls-disable-runtime-version-check.patch   | 2 +-
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/net/openvpn/Makefile b/net/openvpn/Makefile
+index f4b0e02ed..6a482c5e1 100644
+--- a/net/openvpn/Makefile
++++ b/net/openvpn/Makefile
+@@ -9,14 +9,14 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=openvpn
+ 
+-PKG_VERSION:=2.7.7
++PKG_VERSION:=2.7.10
+ PKG_RELEASE:=1
+ 
+ PKG_SOURCE_URL:=\
+ 	https://build.openvpn.net/downloads/releases/ \
+ 	https://swupdate.openvpn.net/community/releases/
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+-PKG_HASH:=3ab8f48fd6c26d49ba2333a092433949afdb5c85c0e6a1ff265784fbc04a2463
++PKG_HASH:=0584613ade97a5ab67bf3e7b99feaaf6a70d50f8a2600a66cc32ed2458d64d63
+ 
+ PKG_MAINTAINER:=Alexandru Ardelean <ardeleanalex@gmail.com>
+ 
+diff --git a/net/openvpn/patches/100-mbedtls-disable-runtime-version-check.patch b/net/openvpn/patches/100-mbedtls-disable-runtime-version-check.patch
+index 0b14e94e6..d2d3378f7 100644
+--- a/net/openvpn/patches/100-mbedtls-disable-runtime-version-check.patch
++++ b/net/openvpn/patches/100-mbedtls-disable-runtime-version-check.patch
+@@ -1,6 +1,6 @@
+ --- a/src/openvpn/ssl_mbedtls.c
+ +++ b/src/openvpn/ssl_mbedtls.c
+-@@ -1579,11 +1579,7 @@ show_available_curves(void)
++@@ -1581,11 +1581,7 @@ show_available_curves(void)
+  const char *
+  get_ssl_library_version(void)
+  {
+-- 
+2.56.1
+
