@@ -1,0 +1,90 @@
+From ffb8c8b386fef1c09a93b2bd29de4c4eb75be7f8 Mon Sep 17 00:00:00 2001
+From: Sander van Deijck <sander@vandeijck.com>
+Date: Thu, 3 Dec 2026 02:36:56 +0100
+Subject: [PATCH] ovpn-dco: update to 7.3.0.2026111400
+
+Update to the latest version.
+
+Signed-off-by: Sander van Deijck <sander@vandeijck.com>
+
+Upstream-commit: https://github.com/immortalwrt/packages/commit/97e0993cda513c366f36bb96e8742f123d7d0d7f
+
+Carry forward the Airoha EIP-197 patch refresh from 0afe9b1e614f so the existing driver exclusion still applies to the new module sources.
+---
+ kernel/ovpn-dco/Makefile                              |  4 ++--
+ kernel/ovpn-dco/patches/0001-do-not-use-EIP-197.patch | 10 +++++-----
+ 2 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/kernel/ovpn-dco/Makefile b/kernel/ovpn-dco/Makefile
+index 9866c40e0..7dabf62bc 100644
+--- a/kernel/ovpn-dco/Makefile
++++ b/kernel/ovpn-dco/Makefile
+@@ -9,14 +9,14 @@ include $(TOPDIR)/rules.mk
+ include $(INCLUDE_DIR)/kernel.mk
+ 
+ PKG_NAME:=ovpn-backports
+-PKG_VERSION:=7.2.0.2026082800
++PKG_VERSION:=7.3.0.2026111400
+ PKG_RELEASE:=1
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+ PKG_SOURCE_URL:= \
+ 	https://build.openvpn.net/downloads/releases \
+ 	https://swupdate.openvpn.net/community/releases
+-PKG_HASH:=81443f40d1d825e7d2bcb08b34f4f3269d288e4558f04543e4a56f7f697c7c4d
++PKG_HASH:=8e7e719d7f24c841722420133a218ab763250a8cc24945159c67f58d8b4afb67
+ PKG_BUILD_PARALLEL:=1
+ 
+ PKG_MAINTAINER:=Jianhui Zhao <zhaojh329@gmail.com>
+diff --git a/kernel/ovpn-dco/patches/0001-do-not-use-EIP-197.patch b/kernel/ovpn-dco/patches/0001-do-not-use-EIP-197.patch
+index 30a24e062..d10677582 100644
+--- a/kernel/ovpn-dco/patches/0001-do-not-use-EIP-197.patch
++++ b/kernel/ovpn-dco/patches/0001-do-not-use-EIP-197.patch
+@@ -15,7 +15,7 @@ cryptographic engine [1]. Disable async until this is fixed.
+ 
+ --- a/drivers/net/ovpn/crypto_aead.c
+ +++ b/drivers/net/ovpn/crypto_aead.c
+-@@ -134,7 +134,7 @@ static struct scatterlist *ovpn_aead_cry
++@@ -135,7 +135,7 @@ static struct scatterlist *ovpn_aead_cry
+  			     __alignof__(struct scatterlist));
+  }
+  
+@@ -24,7 +24,7 @@ cryptographic engine [1]. Disable async until this is fixed.
+  static inline void ovpn_encrypt_post_compl(struct crypto_async_request *req, int ret)
+  {
+  	ovpn_encrypt_post(req->data, ret);
+-@@ -235,11 +235,13 @@ int ovpn_aead_encrypt(struct ovpn_peer *
++@@ -236,11 +236,13 @@ int ovpn_aead_encrypt(struct ovpn_peer *
+  
+  	/* setup async crypto operation */
+  	aead_request_set_tfm(req, ks->encrypt);
+@@ -38,7 +38,7 @@ cryptographic engine [1]. Disable async until this is fixed.
+  	aead_request_set_crypt(req, sg, sg,
+  			       skb->len - ovpn_aead_encap_overhead(ks), iv);
+  	aead_request_set_ad(req, OVPN_AAD_SIZE);
+-@@ -248,7 +250,7 @@ int ovpn_aead_encrypt(struct ovpn_peer *
++@@ -249,7 +251,7 @@ int ovpn_aead_encrypt(struct ovpn_peer *
+  	return crypto_aead_encrypt(req);
+  }
+  
+@@ -47,7 +47,7 @@ cryptographic engine [1]. Disable async until this is fixed.
+  static inline void ovpn_decrypt_post_compl(struct crypto_async_request *req, int ret)
+  {
+  	ovpn_decrypt_post(req->data, ret);
+-@@ -333,11 +335,13 @@ int ovpn_aead_decrypt(struct ovpn_peer *
++@@ -334,11 +336,13 @@ int ovpn_aead_decrypt(struct ovpn_peer *
+  
+  	/* setup async crypto operation */
+  	aead_request_set_tfm(req, ks->decrypt);
+@@ -61,7 +61,7 @@ cryptographic engine [1]. Disable async until this is fixed.
+  	aead_request_set_crypt(req, sg, sg, payload_len + tag_size, iv);
+  
+  	aead_request_set_ad(req, OVPN_AAD_SIZE);
+-@@ -355,7 +359,7 @@ static struct crypto_aead *ovpn_aead_ini
++@@ -356,7 +360,7 @@ static struct crypto_aead *ovpn_aead_ini
+  	struct crypto_aead *aead;
+  	int ret;
+  
+-- 
+2.56.1
+
