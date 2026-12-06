@@ -359,10 +359,11 @@ def assemble(inputs, output, revision, expected_upstream=None, expected_tree=Non
             need(audited_image.get('passed') is True and audited_image.get('layout') == d['layout'] and
                  audited_image.get('compatible', [])[:1] == [board_id(device, d['layout'])] and
                  audited_image.get('image_sha256') == d['image_sha256'], 'Image device audit mismatched')
+            expected_recovery = (device, d['layout']) in {('xr1710g', 'legacy'), ('w1701k', 'ubi')}
             need(audited_image.get('role') == d['role'] and
                  audited_image.get('boot_recovery_rootfs_checked') is True and
-                 type(audited_image.get('boot_recovery')) is bool,
-                 'FIT and rootfs boot recovery audit missing')
+                 audited_image.get('boot_recovery') is expected_recovery,
+                 'FIT and rootfs boot recovery audit missing or mismatched')
             manifests[key] = sorted(archive.extractfile(manifest).read().decode().splitlines())
             configs[key] = normalized_config(archive.extractfile('config.buildinfo').read())
             feed_receipts[key] = normalized_feeds(archive.extractfile('feeds.buildinfo').read(), d)

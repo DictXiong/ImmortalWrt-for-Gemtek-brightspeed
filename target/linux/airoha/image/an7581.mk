@@ -213,7 +213,7 @@ define Device/gemtek_xr1710g-common
   KERNEL_INITRAMFS_SUFFIX := -recovery.itb
   IMAGES := sysupgrade.itb
   IMAGE/sysupgrade.itb := append-kernel | \
-	fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-static-with-rootfs $(if $(and $(filter y,$(CONFIG_XR1710G_DEFAULT_ROLE_AP)),$(if $(filter no-boot-recovery,$(1)),,y)),boot-recovery) | \
+	fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-static-with-rootfs $(if $(and $(filter y,$(CONFIG_PACKAGE_xr1710g-full)),$(if $(filter no-boot-recovery,$(1)),,y)),boot-recovery) | \
 	append-metadata
   SOC := an7581
 endef

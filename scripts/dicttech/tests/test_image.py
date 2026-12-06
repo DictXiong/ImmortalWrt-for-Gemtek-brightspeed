@@ -190,6 +190,17 @@ class ImageChecks(unittest.TestCase):
         with self.assertRaisesRegex(check.ImageError, 'compatibility'):
             check.check_image(fit(device('legacy'), metadata('ubi')), 'legacy')
 
+    def test_xr1710g_recovery_follows_layout_for_either_role(self):
+        for layout in ('legacy', 'ubi'):
+            expected = layout == 'legacy'
+            for role in ('gateway', 'ap'):
+                with self.subTest(layout=layout, role=role):
+                    nodes, meta = device(layout), metadata(layout)
+                    image = fit(nodes, meta, boot_recovery=expected)
+                    self.assertIs(check.check_image(image, layout, role=role)['boot_recovery'], expected)
+                    with self.assertRaisesRegex(check.ImageError, 'FIT boot recovery support'):
+                        check.check_image(fit(nodes, meta, boot_recovery=not expected), layout, role=role)
+
     def test_w1701k_uses_vendor_layout_and_rejects_the_xr1710g_ubi_layout(self):
         nodes = device('legacy')
         nodes['/']['compatible'] = text('gemtek,w1701k-ubi') + text('airoha,an7581')
@@ -202,12 +213,13 @@ class ImageChecks(unittest.TestCase):
         meta = metadata('ubi')
         meta['new_supported_devices'] = ['gemtek,w1701k-ubi']
         meta['version']['board'] = 'gemtek_w1701k-ubi'
-        report = check.check_image(fit(nodes, meta), 'ubi', device='w1701k', role='gateway')
-        self.assertEqual(report['factory_cell_format'], 'w1701k-ubi')
-        with self.assertRaisesRegex(check.ImageError, 'FIT boot recovery support'):
-            check.check_image(fit(nodes, meta), 'ubi', device='w1701k', role='ap')
-        self.assertTrue(check.check_image(fit(nodes, meta, boot_recovery=True), 'ubi',
-                                          device='w1701k', role='ap')['boot_recovery'])
+        for role in ('gateway', 'ap'):
+            with self.subTest(role=role):
+                report = check.check_image(fit(nodes, meta, boot_recovery=True), 'ubi', device='w1701k', role=role)
+                self.assertEqual(report['factory_cell_format'], 'w1701k-ubi')
+                self.assertTrue(report['boot_recovery'])
+                with self.assertRaisesRegex(check.ImageError, 'FIT boot recovery support'):
+                    check.check_image(fit(nodes, meta), 'ubi', device='w1701k', role=role)
         with self.assertRaisesRegex(check.ImageError, 'supported device'):
             check.check_image(fit(nodes, meta), 'ubi')
         wrong = device('ubi')

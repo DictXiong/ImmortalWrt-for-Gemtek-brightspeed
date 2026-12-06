@@ -46,7 +46,7 @@ class ReleaseTests(unittest.TestCase):
     def output(self): return self.root/'pair'
 
     def artifact(self,role, *, manifest='kernel - 6.18~abi\nwrtix-agent - 1.0.0-r1\n',
-                 config='CONFIG_PACKAGE_wrtix-agent=y\n', audit_role=None, audit_device=None,
+                 config='CONFIG_PACKAGE_wrtix-agent=y\n', audit_role=None, audit_device=None, audit_recovery=None,
                  device='xr1710g', update=None, extra=None):
         folder=self.inputs/(role if device=='xr1710g' else f'{device}-{role}');folder.mkdir(exist_ok=True)
         d={k:v for k,v in r.plan(self.repo).items() if k!='feed_text'}
@@ -72,7 +72,8 @@ class ReleaseTests(unittest.TestCase):
                  'audit/image.rootfs.audit.json':json.dumps({'passed':True,'clean_image':{'network_role':audit_role or role}}).encode(),
                  'audit/'+image.removesuffix('.itb')+'.audit.json':json.dumps({
                      'passed':True, 'layout':d['layout'], 'compatible':[audit_device or board],
-                     'role': role, 'boot_recovery_rootfs_checked': True, 'boot_recovery': role == 'ap',
+                     'role': role, 'boot_recovery_rootfs_checked': True,
+                     'boot_recovery': (device == 'w1701k' or d['layout'] == 'legacy') if audit_recovery is None else audit_recovery,
                      'image_sha256':hashlib.sha256(image_data).hexdigest()}).encode()}
         if extra:members.update(extra)
         bundle=folder/(prefix+'.tar.gz')
@@ -101,6 +102,12 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(receipt['role'],role);self.assertEqual(receipt['flavor'],'full')
             self.assertEqual(receipt['schema_version'],r.ARTIFACT_SCHEMA);r.source_check(directory,receipt)
         self.assertEqual(r.git(self.repo,'show-ref'),before)
+
+    def test_gateway_without_recovery_is_rejected_on_a_supported_layout(self):
+        self.artifact('gateway', audit_recovery=False)
+        self.artifact('ap')
+        with self.assertRaisesRegex(ValueError, 'boot recovery audit'):
+            self.assemble()
 
     def test_retired_fixes_role_is_rejected(self):
         with self.assertRaises(ValueError):r.prepare(self.repo,self.root/'fixes','fixes','legacy')

@@ -5,8 +5,8 @@ For AP installation, upgrades and recovery, see the [Full AP operation guide](xr
 The `full` edition combines hardware/driver fixes, LuCI improvements, commonly
 useful command-line tools, `wrtix-agent` and `wrtmesh`. Its `gateway` and `ap`
 build roles share source, drivers, pinned feeds and the wrtix version. The role
-sets the initial network configuration, and the matching Full AP builds include
-boot recovery support. No owner public keys, shared password,
+sets the initial network configuration. Both roles include boot recovery on
+XR1710G Legacy and W1701K UBI 2.0. No owner public keys, shared password,
 custom maintenance subnet, personal AP policy or MAC allocator is included. The Full-only `xr1710g-cli` package provides
 an offline ys zsh prompt, One Dark Vim theme and tmux defaults. Interactive root
 terminals enter zsh; the account shell remains `/bin/ash`, so remote commands,
@@ -89,8 +89,8 @@ For the Gemtek W1701K with its vendor bootloader and separate chainloader
 partition, select `--device w1701k --layout ubi` with either role. This selects
 the board target and image layout while using the same locked feeds and LuCI
 defaults. Gateway uses `lan1` as WAN and `lan2` as LAN. AP bridges both ports.
-XR1710G Legacy Full AP and W1701K UBI 2.0 Full AP support boot recovery
-through LuCI with the matching second-stage U-Boot and state volume.
+Full Gateway and AP images on XR1710G Legacy and W1701K UBI 2.0 support boot
+recovery through LuCI with the matching second-stage U-Boot and state volume.
 The command leaves the partition layout and bootloader in place. The build pins
 all feeds and rejects a root `files/` overlay. Commit the source before building
 a release. Use `--allow-dirty` for explicitly uncommitted local trials.

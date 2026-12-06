@@ -223,8 +223,8 @@ def check_image(blob, layout, rootfs_sink=None, *, device='xr1710g', role=None):
                 'FIT boot recovery handshake is malformed')
     if role is not None:
         supported = (device, layout) in {('xr1710g', 'legacy'), ('w1701k', 'ubi')}
-        require(recovery == (role == 'ap' and supported),
-                'FIT boot recovery support differs from the device and role policy')
+        require(recovery == supported,
+                'FIT boot recovery support differs from the device and layout policy')
     selected_fdt = string(configuration['fdt'])
     payloads, hashes = {}, {}
     for path in child_paths(nodes, '/images'):
@@ -349,10 +349,16 @@ def main():
                            (name not in executables or os.access(path, os.X_OK)))
                 require(present if result['boot_recovery'] else not path.exists() and not path.is_symlink(),
                         'rootfs boot recovery support differs from the FIT: ' + name)
+            enabled = args.rootfs / 'etc/rc.d/S99xr-boot-recovery'
             if result['boot_recovery']:
+                require(enabled.is_symlink() and os.readlink(enabled) == '../init.d/xr-boot-recovery',
+                        'rootfs boot recovery startup link is missing or incorrect')
                 rpc = args.rootfs / 'usr/libexec/rpcd/xr.boot-recovery'
                 require(rpc.is_file() and not rpc.is_symlink() and os.access(rpc, os.X_OK),
                         'boot recovery RPC is missing or not executable')
+            else:
+                require(not enabled.exists() and not enabled.is_symlink(),
+                        'rootfs has a boot recovery startup link without FIT boot recovery')
             result['boot_recovery_rootfs_checked'] = True
             result['role'] = args.role
     if args.fwtool:
