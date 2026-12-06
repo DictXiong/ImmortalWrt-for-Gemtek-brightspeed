@@ -341,7 +341,8 @@ def check_unprovisioned(rootfs, source_root, role=None):
     for section in preset_sections(rootfs / 'etc/config/firewall'):
         require(section['type'] in ('defaults', 'zone', 'forwarding', 'rule'),
                 'virgin rootfs contains nondefault firewall section')
-        for key, value in section['options'].items():
+        options = section['options']
+        for key, value in options.items():
             values = value if isinstance(value, list) else [value]
             if key == 'network':
                 require(all(v in ('lan', 'wan', 'wan6') for v in values),
@@ -350,8 +351,13 @@ def check_unprovisioned(rootfs, source_root, role=None):
                 require(all(v in ('lan', 'wan', '*') for v in values),
                         'virgin rootfs contains site-specific firewall zone')
             elif key in ('src_ip', 'dest_ip', 'src_mac', 'dest_mac'):
-                # The standard Allow-MLD rule needs this protocol-defined prefix.
-                require(key == 'src_ip' and values == ['fe80::/10'],
+                # The standard MLD and DHCPv6 reply filters use an IPv6 link-local prefix.
+                mld_source = key == 'src_ip' and values == ['fe80::/10']
+                dhcpv6_destination = key == 'dest_ip' and section['type'] == 'rule' and options == {
+                    'name': 'Allow-DHCPv6', 'src': 'wan', 'proto': 'udp', 'dest_ip': 'fe80::/10',
+                    'dest_port': '546', 'family': 'ipv6', 'target': 'ACCEPT',
+                }
+                require(mld_source or dhcpv6_destination,
                         'virgin rootfs contains site-specific firewall address')
         if section['type'] == 'zone':
             require(section['options'].get('name') in ('lan', 'wan'),

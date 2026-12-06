@@ -222,6 +222,34 @@ class RootfsChecks(unittest.TestCase):
                 path.write_text(data)
                 with self.assertRaisesRegex(check.RootfsError, 'firewall'): check.check_rootfs(self.root)
 
+    def test_firewall_allows_only_standard_dhcpv6_reply_destination(self):
+        path = self.root / 'etc/config/firewall'
+        rule = (
+            'config rule\n'
+            " option name 'Allow-DHCPv6'\n"
+            " option src 'wan'\n"
+            " option proto 'udp'\n"
+            " option dest_ip 'fe80::/10'\n"
+            " option dest_port '546'\n"
+            " option family 'ipv6'\n"
+            " option target 'ACCEPT'\n"
+        )
+        path.write_text(rule)
+        self.assertTrue(check.check_rootfs(self.root)['passed'])
+        for original, replacement in (
+            ('Allow-DHCPv6', 'site-rule'),
+            ("'wan'", "'lan'"),
+            ("'udp'", "'tcp'"),
+            ('fe80::/10', '2001:db8::1'),
+            ("'546'", "'547'"),
+            ("'ipv6'", "'ipv4'"),
+            ("'ACCEPT'", "'REJECT'"),
+        ):
+            with self.subTest(replacement=replacement):
+                path.write_text(rule.replace(original, replacement))
+                with self.assertRaisesRegex(check.RootfsError, 'site-specific firewall address'):
+                    check.check_rootfs(self.root)
+
     def test_stale_runtime_and_changed_default_config_fail(self):
         for relative in ('usr/libexec/wrtix/agent', 'usr/lib/wrtmesh/helper.sh', 'etc/config/wrtmesh'):
             path = self.root / relative; before = path.read_bytes(); path.write_bytes(before + b'\n# stale fixture\n')
