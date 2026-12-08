@@ -1,0 +1,173 @@
+Subject: wifi: cfg80211/mac80211: wire up NL80211_ATTR_FRAME_NO_STA
+
+Backport the management-frame NO_STA API from de5f5ca3d3bf,
+fc60152ad26d, and 3b35f726c20d. The UAPI value is already present
+in the backports headers. Retain the request in the skb control
+flags so a queued retry also avoids matching an old station.
+
+Signed-off-by: Benjamin Berg <benjamin.berg@intel.com>
+Signed-off-by: Johannes Berg <johannes.berg@intel.com>
+---
+diff --git a/include/net/cfg80211.h b/include/net/cfg80211.h
+index bf46688..d2df5f5 100644
+--- a/include/net/cfg80211.h
++++ b/include/net/cfg80211.h
+@@ -4043,6 +4043,7 @@ struct cfg80211_update_ft_ies_params {
+  * @link_id: for MLO, the link ID to transmit on, -1 if not given; note
+  *	that the link ID isn't validated (much), it's in range but the
+  *	link might not exist (or be used by the receiver STA)
++ * @no_sta: set if the frame should not be transmitted using an existing STA
+  */
+ struct cfg80211_mgmt_tx_params {
+ 	struct ieee80211_channel *chan;
+@@ -4055,6 +4056,7 @@ struct cfg80211_mgmt_tx_params {
+ 	int n_csa_offsets;
+ 	const u16 *csa_offsets;
+ 	int link_id;
++	bool no_sta;
+ };
+ 
+ /**
+@@ -9877,6 +9879,7 @@ void cfg80211_conn_failed(struct net_device *dev, const u8 *mac_addr,
+  * @flags: flags, as defined in &enum nl80211_rxmgmt_flags
+  * @rx_tstamp: Hardware timestamp of frame RX in nanoseconds
+  * @ack_tstamp: Hardware timestamp of ack TX in nanoseconds
++ * @no_sta: set if no station is known for the frame (relevant for MLD)
+  */
+ struct cfg80211_rx_info {
+ 	int freq;
+@@ -9888,6 +9891,7 @@ struct cfg80211_rx_info {
+ 	u32 flags;
+ 	u64 rx_tstamp;
+ 	u64 ack_tstamp;
++	bool no_sta;
+ };
+ 
+ /**
+diff --git a/include/net/mac80211.h b/include/net/mac80211.h
+index 2457e9c..521ab69 100644
+--- a/include/net/mac80211.h
++++ b/include/net/mac80211.h
+@@ -1135,6 +1135,8 @@ enum mac80211_tx_info_flags {
+  *	that cfg80211_dscp_to_up() without a QoS map gives its DSCP, or not 0
+  *	for a frame without a DSCP. A device that classifies an 802.3 frame by
+  *	its DSCP itself must take skb->priority for this frame.
++ * @IEEE80211_TX_CTRL_NO_STA: send this management frame without matching
++ *	a station, including when retries use the pending queue.
+  * @IEEE80211_TX_CTRL_MLO_LINK: If not @IEEE80211_LINK_UNSPECIFIED, this
+  *	frame should be transmitted on the specific link. This really is
+  *	only relevant for frames that do not have data present, and is
+@@ -1158,6 +1160,7 @@ enum mac80211_tx_control_flags {
+ 	IEEE80211_TX_CTRL_DONT_USE_RATE_MASK	= BIT(10),
+ 	IEEE80211_TX_CTRL_STREAM_CLASSIFIED	= BIT(11),
+ 	IEEE80211_TX_CTRL_EXPLICIT_UP		= BIT(12),
++	IEEE80211_TX_CTRL_NO_STA		= BIT(13),
+ 	IEEE80211_TX_CTRL_MLO_LINK		= 0xf0000000,
+ };
+ 
+diff --git a/net/mac80211/offchannel.c b/net/mac80211/offchannel.c
+index 638ccc0..cb4ead4 100644
+--- a/net/mac80211/offchannel.c
++++ b/net/mac80211/offchannel.c
+@@ -870,8 +870,10 @@ int ieee80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 			need_offchan = true;
+ 
+ 		rcu_read_lock();
+-		sta = sta_info_get_bss(sdata, mgmt->da);
+-		mlo_sta = sta && sta->sta.mlo;
++		if (!params->no_sta) {
++			sta = sta_info_get_bss(sdata, mgmt->da);
++			mlo_sta = sta && sta->sta.mlo;
++		}
+ 
+ 		if (!ieee80211_is_action(mgmt->frame_control) ||
+ 		    mgmt->u.action.category == WLAN_CATEGORY_PUBLIC ||
+@@ -900,7 +902,7 @@ int ieee80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 		     local->ops->remain_on_channel &&
+ 		     memcmp(sdata->vif.cfg.ap_addr, mgmt->bssid, ETH_ALEN))) {
+ 			need_offchan = true;
+-		} else if (sdata->u.mgd.associated &&
++		} else if (!params->no_sta && sdata->u.mgd.associated &&
+ 			   ether_addr_equal(sdata->vif.cfg.ap_addr, mgmt->da)) {
+ 			sta = sta_info_get_bss(sdata, mgmt->da);
+ 			mlo_sta = sta && sta->sta.mlo;
+@@ -1051,6 +1053,9 @@ int ieee80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 		*cookie = 0xffffffff;
+ 	}
+ 
++	if (params->no_sta)
++		IEEE80211_SKB_CB(skb)->control.flags |= IEEE80211_TX_CTRL_NO_STA;
++
+ 	if (!need_offchan) {
+ 		ieee80211_tx_skb_tid(sdata, skb, 7, link_id);
+ 		ret = 0;
+diff --git a/net/mac80211/rx.c b/net/mac80211/rx.c
+index 00426d0..ce7a483 100644
+--- a/net/mac80211/rx.c
++++ b/net/mac80211/rx.c
+@@ -4023,6 +4023,7 @@ ieee80211_rx_h_userspace_mgmt(struct ieee80211_rx_data *rx)
+ 		.len = rx->skb->len,
+ 		.link_id = rx->link_id,
+ 		.have_link_id = rx->link_id >= 0,
++		.no_sta = !rx->sta,
+ 	};
+ 
+ 	/* skip known-bad action frames and return them in the next handler */
+diff --git a/net/mac80211/tx.c b/net/mac80211/tx.c
+index ba6757b..6bfeab4 100644
+--- a/net/mac80211/tx.c
++++ b/net/mac80211/tx.c
+@@ -1264,7 +1264,9 @@ ieee80211_tx_prepare(struct ieee80211_sub_if_data *sdata,
+ 
+ 	hdr = (struct ieee80211_hdr *) skb->data;
+ 
+-	if (likely(sta)) {
++	if (info->control.flags & IEEE80211_TX_CTRL_NO_STA) {
++		tx->sta = NULL;
++	} else if (likely(sta)) {
+ 		if (!IS_ERR(sta))
+ 			tx->sta = sta;
+ 	} else {
+@@ -5211,7 +5213,8 @@ static bool ieee80211_tx_pending_skb(struct ieee80211_local *local,
+ 		__skb_queue_tail(&skbs, skb);
+ 
+ 		hdr = (struct ieee80211_hdr *)skb->data;
+-		sta = sta_info_get(sdata, hdr->addr1);
++		sta = info->control.flags & IEEE80211_TX_CTRL_NO_STA ?
++			NULL : sta_info_get(sdata, hdr->addr1);
+ 
+ 		result = __ieee80211_tx(local, &skbs, sta, true);
+ 	}
+diff --git a/net/wireless/nl80211.c b/net/wireless/nl80211.c
+index 862b5e5..5854560 100644
+--- a/net/wireless/nl80211.c
++++ b/net/wireless/nl80211.c
+@@ -731,6 +731,7 @@ static const struct netlink_range_validation q_range = {
+ };
+ 
+ static const struct nla_policy nl80211_policy[NUM_NL80211_ATTR] = {
++	[NL80211_ATTR_FRAME_NO_STA] = { .type = NLA_FLAG },
+ 	[0] = { .strict_start_type = NL80211_ATTR_HE_OBSS_PD },
+ 	[NL80211_ATTR_WIPHY] = { .type = NLA_U32 },
+ 	[NL80211_ATTR_WIPHY_NAME] = { .type = NLA_NUL_STRING,
+@@ -14921,6 +14922,9 @@ static int nl80211_tx_mgmt(struct sk_buff *skb, struct genl_info *info)
+ 	    !(wdev->valid_links & BIT(params.link_id)))
+ 		return -EINVAL;
+ 
++	params.no_sta =
++		nla_get_flag(info->attrs[NL80211_ATTR_FRAME_NO_STA]);
++
+ 	params.buf = nla_data(info->attrs[NL80211_ATTR_FRAME]);
+ 	params.len = nla_len(info->attrs[NL80211_ATTR_FRAME]);
+ 
+@@ -22808,7 +22812,9 @@ int nl80211_send_mgmt(struct cfg80211_registered_device *rdev,
+ 	    (info->ack_tstamp && nla_put_u64_64bit(msg,
+ 						   NL80211_ATTR_TX_HW_TIMESTAMP,
+ 						   info->ack_tstamp,
+-						   NL80211_ATTR_PAD)))
++						   NL80211_ATTR_PAD)) ||
++	    (info->no_sta &&
++	     nla_put_flag(msg, NL80211_ATTR_FRAME_NO_STA)))
+ 		goto nla_put_failure;
+ 
+ 	genlmsg_end(msg, hdr);
