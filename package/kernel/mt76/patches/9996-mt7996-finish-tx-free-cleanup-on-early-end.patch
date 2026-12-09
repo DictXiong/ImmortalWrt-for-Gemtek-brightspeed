@@ -1,0 +1,18 @@
+Subject: wifi: mt76: mt7996: finish TX-free cleanup after reaching the end
+
+The parser can already have completed frames and collected SKBs before
+the entry-count loop reaches the end. Stop parsing at the existing WARN
+and run the normal station poll, queue wakeup and SKB cleanup for the
+entries already handled.
+
+--- a/mt7996/mac.c
++++ b/mt7996/mac.c
+@@ -1410,7 +1410,7 @@
+ 		u8 i;
+ 
+ 		if (WARN_ON_ONCE((void *)cur_info >= end))
+-			return;
++			break;
+ 		/* 1'b1: new wcid pair.
+ 		 * 1'b0: msdu_id with the same 'wcid pair' as above.
+ 		 */
