@@ -1,0 +1,140 @@
+Subject: wifi: mac80211: expedite explicit legacy AP MLD station removal
+
+An authorized single-link station can return to an AP MLD before
+the previous station entry expires. Its reassociation can reach the
+client timeout while an explicit station removal waits for ordinary
+RCU grace periods.
+
+Use expedited grace periods at the existing teardown synchronization
+points when explicitly deleting an authorized legacy peer from its own
+AP MLD. Keep the ordering of station withdrawal, TX queue handling and
+key teardown, and retain the normal synchronization for other callers.
+
+--- a/net/mac80211/sta_info.c
++++ b/net/mac80211/sta_info.c
+@@ -1426,9 +1426,17 @@
+ 	return 0;
+ }
+ 
++static void sta_info_sync_net(bool expedite)
++{
++	if (expedite)
++		synchronize_rcu_expedited();
++	else
++		synchronize_net();
++}
++
+ static int _sta_info_move_state(struct sta_info *sta,
+ 				enum ieee80211_sta_state new_state,
+-				bool recalc)
++				bool recalc, bool expedite)
+ {
+ 	struct ieee80211_local *local = sta->local;
+ 
+@@ -1522,7 +1530,7 @@
+ 			 * on how the hardware offload works.
+ 			 */
+ 			if (local->ops->set_key) {
+-				synchronize_net();
++				sta_info_sync_net(expedite);
+ 				if (local->ops->flush_sta)
+ 					drv_flush_sta(local, sta->sdata, sta);
+ 				else
+@@ -1571,7 +1579,7 @@
+ int sta_info_move_state(struct sta_info *sta,
+ 			enum ieee80211_sta_state new_state)
+ {
+-	return _sta_info_move_state(sta, new_state, true);
++	return _sta_info_move_state(sta, new_state, true, false);
+ }
+ 
+ static void sta_set_removal_sinfo(struct sta_info *sta,
+@@ -1589,7 +1597,8 @@
+ 		sta_set_accumulated_removed_links_sinfo(sta, sinfo);
+ }
+ 
+-static void __sta_info_destroy_part2(struct sta_info *sta, bool recalc)
++static void __sta_info_destroy_part2(struct sta_info *sta, bool recalc,
++				     bool expedite)
+ {
+ 	struct ieee80211_local *local = sta->local;
+ 	struct ieee80211_sub_if_data *sdata = sta->sdata;
+@@ -1619,7 +1628,8 @@
+ 	lockdep_assert_wiphy(local->hw.wiphy);
+ 
+ 	if (sta->sta_state == IEEE80211_STA_AUTHORIZED) {
+-		ret = _sta_info_move_state(sta, IEEE80211_STA_ASSOC, recalc);
++		ret = _sta_info_move_state(sta, IEEE80211_STA_ASSOC, recalc,
++					   expedite);
+ 		WARN_ON_ONCE(ret);
+ 	}
+ 
+@@ -1637,7 +1647,8 @@
+ 	local->sta_generation++;
+ 
+ 	while (sta->sta_state > IEEE80211_STA_NONE) {
+-		ret = _sta_info_move_state(sta, sta->sta_state - 1, recalc);
++		ret = _sta_info_move_state(sta, sta->sta_state - 1, recalc,
++					   false);
+ 		if (ret) {
+ 			WARN_ON_ONCE(1);
+ 			break;
+@@ -1666,20 +1677,26 @@
+ 	cleanup_single_sta(sta);
+ }
+ 
+-int __must_check __sta_info_destroy(struct sta_info *sta)
++static int __must_check sta_info_destroy_sync(struct sta_info *sta,
++					      bool expedite)
+ {
+ 	int err = __sta_info_destroy_part1(sta);
+ 
+ 	if (err)
+ 		return err;
+ 
+-	synchronize_net();
++	sta_info_sync_net(expedite);
+ 
+-	__sta_info_destroy_part2(sta, true);
++	__sta_info_destroy_part2(sta, true, expedite);
+ 
+ 	return 0;
+ }
+ 
++int __must_check __sta_info_destroy(struct sta_info *sta)
++{
++	return sta_info_destroy_sync(sta, false);
++}
++
+ int sta_info_destroy_addr(struct ieee80211_sub_if_data *sdata, const u8 *addr)
+ {
+ 	struct sta_info *sta;
+@@ -1698,7 +1715,18 @@
+ 	lockdep_assert_wiphy(sdata->local->hw.wiphy);
+ 
+ 	sta = sta_info_get_bss(sdata, addr);
+-	return __sta_info_destroy(sta);
++
++	/* A legacy peer on an AP MLD can have one bit in valid_links.
++	 * sta.mlo identifies an MLO peer independently of that bitmap.
++	 */
++	return sta_info_destroy_sync(sta, sta && sta->sdata == sdata &&
++				     sdata->vif.type == NL80211_IFTYPE_AP &&
++				     ieee80211_vif_is_mld(&sdata->vif) &&
++				     sta->uploaded &&
++				     sta->sta_state == IEEE80211_STA_AUTHORIZED &&
++				     !sta->sta.mlo &&
++				     hweight16(sta->sta.valid_links) <= 1 &&
++				     !(sta->sta.valid_links & ~sdata->vif.valid_links));
+ }
+ 
+ static void sta_info_cleanup(struct timer_list *t)
+@@ -1792,7 +1820,7 @@
+ 		list_for_each_entry_safe(sta, tmp, &free_list, free_list) {
+ 			if (!sta->sta.support_p2p_ps)
+ 				support_p2p_ps = false;
+-			__sta_info_destroy_part2(sta, false);
++			__sta_info_destroy_part2(sta, false, false);
+ 		}
+ 
+ 		ieee80211_recalc_min_chandef(sdata, -1);
