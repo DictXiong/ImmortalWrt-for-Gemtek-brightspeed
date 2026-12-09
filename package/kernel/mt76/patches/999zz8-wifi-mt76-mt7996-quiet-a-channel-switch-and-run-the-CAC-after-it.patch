@@ -1,0 +1,43 @@
+From 6cd7ac4463c4b9d5081d7bd8f9ece58280990f48 Mon Sep 17 00:00:00 2001
+From: Felix Fietkau <nbd@nbd.name>
+Date: Wed, 9 Dec 2026 07:54:46 +0100
+Subject: [PATCH] wifi: mt76: mt7996: quiet a channel switch and run the CAC
+ after it
+
+The driver pauses the TX of a link in a channel switch and of a link with
+blocked TX on its own, and ends the CAC of the firmware detector at the
+end of a switch. A channel switch that stops TX therefore no longer
+needs the queue stop of mac80211, which holds every interface and every
+link of the device.
+
+Declare that the driver handles the quieting of a channel switch, and
+that an AP link can switch to a DFS channel and run its CAC after the
+switch. A non-MLD AP then keeps sending to its stations during the
+countdown; no rule binds the AP, and the firmware stop and the frame
+drop of mt7996_tx() after a radar detection hold the radar band.
+
+Signed-off-by: Felix Fietkau <nbd@nbd.name>
+---
+ mt7996/init.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/mt7996/init.c b/mt7996/init.c
+index e18da29ca..5a1d5ba05 100644
+--- a/mt7996/init.c
++++ b/mt7996/init.c
+@@ -592,6 +592,7 @@ mt7996_init_wiphy(struct ieee80211_hw *hw, struct mtk_wed_device *wed)
+ 				      NL80211_EXT_FEATURE_STA_PROF_CNTDWN);
+ 	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_AP_BCAST_TWT);
+ 	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_AP_EPCS);
++	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_DFS_CAC_AFTER_CSA);
+ 
+ 	if (mt7996_eeprom_has_background_radar(dev) &&
+ 	    (!mdev->dev->of_node ||
+@@ -610,6 +611,7 @@ mt7996_init_wiphy(struct ieee80211_hw *hw, struct mtk_wed_device *wed)
+ 	ieee80211_hw_set(hw, SINGLE_SCAN_ON_ALL_BANDS);
+ 	ieee80211_hw_set(hw, DEFERRED_AIRTIME_REPORT);
+ 	ieee80211_hw_set(hw, AP_REMOVAL_BEACON_HOLD);
++	ieee80211_hw_set(hw, HANDLES_QUIET_CSA);
+ 
+ 	hw->max_tx_fragments = 4;
+ 	hw->beacon_lead = MT7996_PRE_TBTT_US;
