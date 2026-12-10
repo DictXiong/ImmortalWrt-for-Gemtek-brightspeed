@@ -1,0 +1,76 @@
+From 35768edbd0f416367d6bf0cc2c1fd7e250d8b04b Mon Sep 17 00:00:00 2001
+From: Ivan Pavlov <AuthorReflex@gmail.com>
+Date: Thu, 10 Dec 2026 10:53:32 +0300
+Subject: [PATCH] curl: update to 8.24.0
+
+changelog: https://curl.se/ch/8.24.0.html
+vulnerabilities fixed: https://curl.se/docs/vuln-8.23.0.html
+
+curl 8.24.0 removes NTLM support, so the obsolete LIBCURL_NTLM configuration
+option, configure argument and compiler flag are removed.
+
+Signed-off-by: Ivan Pavlov <AuthorReflex@gmail.com>
+
+Upstream-commit: https://github.com/immortalwrt/packages/commit/d12888cb89033372806ae17f3369d3faa4a7cac5
+
+Backport the NTLM cleanup to the frozen single-library package layout. Keep the existing protocol defaults and TLS variants.
+---
+ net/curl/Config.in | 5 -----
+ net/curl/Makefile  | 6 ++----
+ 2 files changed, 2 insertions(+), 9 deletions(-)
+
+diff --git a/net/curl/Config.in b/net/curl/Config.in
+index 3c682e847..0e3814b43 100644
+--- a/net/curl/Config.in
++++ b/net/curl/Config.in
+@@ -156,11 +156,6 @@ config LIBCURL_VERBOSE
+ 	bool "Enable verbose error strings"
+ 	default n
+ 
+-config LIBCURL_NTLM
+-	bool "Enable NTLM support"
+-	depends on LIBCURL_CRYPTO_AUTH && !LIBCURL_NOSSL
+-	default n
+-
+ config LIBCURL_HTTP_AUTH
+ 	bool "Enable HTTP authentication support"
+ 	default y
+diff --git a/net/curl/Makefile b/net/curl/Makefile
+index d2cbe7545..ca049a569 100644
+--- a/net/curl/Makefile
++++ b/net/curl/Makefile
+@@ -9,13 +9,13 @@ include $(TOPDIR)/rules.mk
+ include $(INCLUDE_DIR)/nls.mk
+ 
+ PKG_NAME:=curl
+-PKG_VERSION:=8.23.0
++PKG_VERSION:=8.24.0
+ PKG_RELEASE:=1
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
+ PKG_SOURCE_URL:=https://github.com/curl/curl/releases/download/curl-$(subst .,_,$(PKG_VERSION))/ \
+ 	https://curl.se/download/
+-PKG_HASH:=8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5
++PKG_HASH:=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
+ 
+ PKG_LICENSE:=MIT
+ PKG_LICENSE_FILES:=COPYING
+@@ -66,7 +66,6 @@ PKG_CONFIG_DEPENDS:= \
+   CONFIG_LIBCURL_THREADED_RESOLVER \
+   CONFIG_LIBCURL_UNIX_SOCKETS \
+   CONFIG_LIBCURL_VERBOSE \
+-  CONFIG_LIBCURL_NTLM \
+   $(if $(CONFIG_LIBCURL_OPENSSL), \
+ 	CONFIG_OPENSSL_ENGINE \
+ 	CONFIG_OPENSSL_WITH_COMPRESSION \
+@@ -106,7 +105,6 @@ define Package/libcurl/config
+ endef
+ 
+ TARGET_CFLAGS += $(FPIC)
+-TARGET_CPPFLAGS += $(if $(CONFIG_LIBCURL_NTLM),,-DCURL_DISABLE_NTLM)
+ TARGET_LDFLAGS += -Wl,--gc-sections
+ 
+ CONFIGURE_ARGS += \
+-- 
+2.56.1
+
