@@ -17,7 +17,7 @@ The W1701K target (`gemtek_w1701k-ubi`) uses the vendor first stage and UBI 2.0.
 >
 > - W1701K support for UBI 2.0 images, both EN8811H ports and tri-band Wi-Fi.
 > - [Gateway and AP defaults](docs/xr1710g-full.md), with LuCI improvements, command-line tools, wrtix and wrtmesh.
-> - [Staged boot recovery](docs/xr1710g-ap-operations.en.md). Repeated boot failures trigger OpenWrt failsafe. If failsafe also fails, the device enters second-stage U-Boot web recovery. Migration can preserve settings, and LuCI shows recovery status and offers a one-shot **Reboot to U-Boot** button. These recovery features require a [second-stage U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/main/README.en.md) that supports the protocol.
+> - [Staged boot recovery](docs/xr1710g-ap-operations.en.md). Repeated boot failures trigger OpenWrt failsafe. If failsafe also fails, the device enters second-stage U-Boot web recovery. Migration can preserve settings, and LuCI shows recovery status and offers a one-shot **Reboot to U-Boot** button. These recovery features require a [second-stage U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212) that supports the protocol.
 > - [Airoha bridge offload fixes](docs/airoha-bridge-fallback-lifecycle.md) for forwarding state, FDB lifecycle and aging.
 
 ## Downloads and initial network settings
@@ -33,9 +33,9 @@ Both roles start with LAN-side SSH on port 22, an empty `root` password and Wi-F
 
 ## Installation, upgrades and recovery
 
-We recommend the matching [second-stage U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/main/README.en.md). Existing compatible bootloaders can still be used, and both projects can be upgraded independently.
+We recommend [second-stage U-Boot 20261212](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212) for your model. This is the first release with staged boot recovery for the W1701K. You can keep a compatible bootloader and upgrade the firmware and bootloader independently.
 
-1. **First installation** starts with checking the device, partition layout and the slot format accepted by the current bootloader. Follow the serial guide for [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/main/docs/flashing-xr1710g.md) or [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/main/docs/flashing-xr1710g.md#w1701k).
+1. **First installation** starts with checking the device, partition layout and the slot format accepted by the current bootloader. Follow the serial guide for [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md) or [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md#w1701k).
 2. **Existing OpenWrt installations** can follow the [settings-preserving upgrade guide](docs/xr1710g-ap-operations.en.md#keep-settings-during-an-upgrade) to verify the image signature and layout. A native firmware upgrade leaves the second-stage U-Boot and partition layout in place.
 3. **Boot recovery** falls back from a normal boot to OpenWrt failsafe and then to U-Boot web recovery when the matching bootloader and persistent state volume are available. LuCI's **System → Reboot** page shows recovery status and offers **Reboot to U-Boot** when available. See [daily operation and recovery](docs/xr1710g-ap-operations.en.md#daily-operation-and-recovery).
 

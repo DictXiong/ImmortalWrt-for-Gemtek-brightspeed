@@ -17,7 +17,7 @@ W1701K 的 `gemtek_w1701k-ubi` 目标使用原厂一级引导和 UBI 2.0。自�
 >
 > - 新增 W1701K 支持，包括 UBI 2.0 镜像、双 EN8811H 网口和三频无线适配。
 > - [网关与 AP 两种默认角色](docs/xr1710g-full.md)，集成 LuCI 改进、命令行工具、wrtix 和 wrtmesh。
-> - [分级启动容错](docs/xr1710g-ap-operations.md)（多次启动失败即自动回退到 failsafe，若再失败则回退到二级 U-Boot 网页恢复），支持保配置迁移，提供 LuCI 状态展示和一次性「重启到 U-Boot」按钮。该功能仅在配合支持该协议的[二级 U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader)时可用。
+> - [分级启动容错](docs/xr1710g-ap-operations.md)（多次启动失败即自动回退到 failsafe，若再失败则回退到二级 U-Boot 网页恢复），支持保配置迁移，提供 LuCI 状态展示和一次性「重启到 U-Boot」按钮。该功能仅在配合支持该协议的[二级 U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212)时可用。
 > - [Airoha 桥接卸载修复](docs/airoha-bridge-fallback-lifecycle.md)，覆盖转发状态、FDB 生命周期及老化。
 
 ## 下载和初始网络
@@ -33,9 +33,9 @@ W1701K 的 `gemtek_w1701k-ubi` 目标使用原厂一级引导和 UBI 2.0。自�
 
 ## 安装、升级和恢复
 
-推荐搭配同机型的[二级 U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader)。已有兼容引导器可以继续使用，两个项目均可独立升级。
+推荐按机型下载[二级 U-Boot 20261212](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212)。W1701K 从该版起支持分级启动容错。已有兼容引导器可继续使用，固件和引导器可独立升级。
 
-1. **首次安装**先核对机型、分区布局和当前引导器接受的槽位格式，再按 [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/main/docs/flashing-xr1710g.md) 或 [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/main/docs/flashing-xr1710g.md#w1701k) 的串口说明操作。
+1. **首次安装**先核对机型、分区布局和当前引导器接受的槽位格式，再按 [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md) 或 [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md#w1701k) 的串口说明操作。
 2. **已有可用系统**按[保留配置的升级说明](docs/xr1710g-ap-operations.md#保留配置升级)验签和核对布局。原生升级不会替换二级 U-Boot 或转换分区。
 3. **启动容错**在配套二级 U-Boot 和持久状态卷可用时，从正常启动逐级进入 OpenWrt failsafe 和 U-Boot 网页恢复。LuCI「系统 → 重启」显示容错状态，并在条件满足时提供「重启到 U-Boot」。步骤和各阶段地址见[日常维护与恢复](docs/xr1710g-ap-operations.md#日常维护与恢复)。
 
