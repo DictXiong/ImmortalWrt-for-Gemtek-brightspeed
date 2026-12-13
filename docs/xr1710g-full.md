@@ -58,6 +58,27 @@ supply topology, SSIDs, VLANs, addresses, secrets and roaming policy. The agent
 itself has no such defaults. See [configuration ownership](dicttech-config-format.md),
 [access and maintenance](dicttech-maintenance.md), and [acceptance](dicttech-acceptance.md).
 
+## LuCI themes
+
+Full installs the [MaoFan fork](https://github.com/DictXiong/luci-theme-maofan)
+and Glass in both roles on both boards. On first boot, the theme packages
+register their entries. Full selects MaoFan if no installed theme is selected.
+A configuration-preserving upgrade keeps Glass or another installed theme
+and the existing LuCI language. Change either under **System → System →
+Language and Style**. The original **Status → Overview** remains available.
+
+MaoFan uses the installed wrtmesh overview and links to Wireless WAN when
+LuCI exposes that menu. Switching to Glass removes the dashboard from the
+menu and stops its collector. The dashboard keeps history in RAM, so a reboot
+clears it. Offload settings and hardware-offloaded connections observed in
+conntrack are displayed separately. Per-client counters can be incomplete
+when traffic bypasses the kernel.
+
+The login page uses a built-in gradient or local images. NAT testing sends a
+STUN request only after confirmation. The theme leaves accounting settings
+and DHCP leases to the system. Theme updates follow the signed firmware and
+package workflow.
+
 ## Wireless WAN (WISP)
 
 See the [travel guide](wisp.en.md) or [中文说明](wisp.md). Both images contain

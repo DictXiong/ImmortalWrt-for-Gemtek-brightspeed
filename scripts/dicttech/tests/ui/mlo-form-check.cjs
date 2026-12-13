@@ -36,7 +36,35 @@ assert.deepEqual(controls[0].values.map(row => row[0]), ['EHT20', 'EHT40']);
 assert.deepEqual(controls[1].values.map(row => row[0]), ['HE160', 'EHT20', 'EHT40', 'EHT80', 'EHT160']);
 assert.deepEqual(controls[2].values.map(row => row[0]), ['EHT20', 'EHT40', 'EHT80', 'EHT160', 'EHT320']);
 assert(controls.every(control => control.rmempty === false));
-const report = { passed: true, offlineOnly: true, preservedExistingLegacyWidth: true,
+
+// LuCI E() accepts a flat array. Nested arrays turn nodes into text and
+// introduce extra commas between radio names.
+const profiles = {
+  single: { device: 'radio0', mode: 'ap', ssid: 'Single', encryption: 'sae' },
+  multi: { device: ['radio0', 'radio1', 'radio2'], mlo: '1', mode: 'ap', ssid: 'Lab <AP>', encryption: 'psk2' },
+  invalid: { device: 'radio0', mlo: '1', mode: 'ap', ssid: 'One radio', encryption: 'psk2' }
+};
+const helpers = source.slice(source.indexOf('function listValues('), source.indexOf('return view.extend('));
+const format = "String.prototype.format = function(...args) { return this.replace(/%s/g, () => args.shift()); };\n";
+const overview = vm.runInNewContext(format + helpers + '\nrenderSectionOverview', {
+  L: { toArray: value => value == null ? [] : [value].flat() },
+  _: text => text,
+  uci: { get: (config, sid) => { assert.equal(config, 'wireless'); return profiles[sid]; } },
+  E(tag, attrs, children) {
+    const list = Array.isArray(children) ? children : [children];
+    assert(!list.some(Array.isArray), 'nested LuCI element array in ' + tag);
+    return { tag, attrs, text: list.map(child => child?.text ?? String(child)).join('') };
+  }
+});
+const byName = Object.fromEntries(radios.map(radio => [radio['.name'], radio]));
+assert.match(overview('single', byName).text, /Single-link/);
+const multi = overview('multi', byName).text;
+assert(multi.includes('Lab <AP>'));
+assert(multi.includes('radio0 | 2g, radio1 | 5g, radio2 | 6g'));
+assert(multi.includes('WPA3-SAE or OWE'));
+const invalid = overview('invalid', byName).text;
+assert(invalid.includes('Needs at least two radios') && invalid.includes('WPA3-SAE or OWE'));
+const report = { passed: true, offlineOnly: true, preservedExistingLegacyWidth: true, profileRendering: true,
   onlyWifiDeviceHtmodeTargets: true, controls: controls.map(({ sid, key, values }) => ({ sid, key, values })) };
 fs.writeFileSync(path.join(__dirname, 'mlo-form-result.json'), JSON.stringify(report, null, 2) + '\n');
-console.log('PASS: three independent radio width controls and existing HE160 preserved');
+console.log('PASS: radio width controls, HE160 preservation, multi-radio labels and inline warnings');

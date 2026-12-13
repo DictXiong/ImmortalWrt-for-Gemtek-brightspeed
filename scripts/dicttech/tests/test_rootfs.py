@@ -44,7 +44,43 @@ class RootfsChecks(unittest.TestCase):
         patcher = patch.object(check, 'compiled_translation', return_value=translation)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for name in ('wrtmesh', 'wisp'):
+        packages = Path(self.temp.name) / 'feeds/maofan/packages'
+        for package, files in {
+            'luci-theme-maofan': ['root/etc/uci-defaults/30-luci-theme-maofan',
+                                  'htdocs/luci-static/maofan/theme.js',
+                                  'ucode/template/themes/maofan/header.ut',
+                                  'ucode/template/themes/maofan/sysauth.ut'],
+            'luci-app-maofan': ['root/usr/share/luci/menu.d/zzz-luci-app-maofan.json',
+                                'root/usr/share/rpcd/acl.d/luci-app-maofan.json',
+                                'htdocs/luci-static/resources/maofan/dashboard.js',
+                                'htdocs/luci-static/resources/view/maofan/overview.js'],
+            'maofan-data': ['root/etc/init.d/maofan-collector', 'root/etc/config/maofan',
+                            'root/usr/libexec/rpcd/maofan', 'root/usr/share/maofan/snapshot.uc'],
+        }.items():
+            for filename in files:
+                source = packages / package / filename
+                source.parent.mkdir(parents=True, exist_ok=True)
+                if filename.endswith('/30-luci-theme-maofan'):
+                    source.write_text('uci set luci.themes.Maofan=/luci-static/maofan\n')
+                else:
+                    source.write_text('synthetic theme asset\n')
+        mapping = check.maofan_map(Path(self.temp.name))
+        patcher = patch.object(check, 'maofan_map', return_value=mapping)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for relative, source in mapping.items():
+            target = self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        (self.root / 'etc/uci-defaults/30_luci-theme-glass').write_text(
+            'uci set luci.themes.Glass=/luci-static/glass\n')
+        glass = self.root / 'usr/share/ucode/luci/template/themes/glass'
+        glass.mkdir(parents=True, exist_ok=True)
+        (glass / 'header.ut').write_text('synthetic Glass header\n')
+        stun = self.root / 'usr/libexec/maofan-stun'
+        stun.touch()
+        stun.chmod(0o755)
+        for name in ('wrtmesh', 'wisp', 'maofan'):
             target = self.root / f'usr/lib/lua/luci/i18n/{name}.zh-cn.lmo'
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(translation)
@@ -109,6 +145,25 @@ class RootfsChecks(unittest.TestCase):
         self.assertFalse(report['clean_image']['preset_root_password'])
         self.assertEqual(report['clean_image']['preset_authorized_keys'], 'absent')
 
+    def test_theme_registration_must_not_override_settings(self):
+        (self.root / 'etc/uci-defaults/30_luci-theme-glass').write_text(
+            'uci set luci.main.mediaurlbase=/luci-static/glass\n')
+        with self.assertRaisesRegex(check.RootfsError, 'preserve user choice'):
+            check.check_rootfs(self.root)
+
+    def test_secondary_theme_remains_selectable_and_renderable(self):
+        (self.root / 'usr/share/ucode/luci/template/themes/glass/header.ut').unlink()
+        with self.assertRaisesRegex(check.RootfsError, 'missing native theme header'):
+            check.check_rootfs(self.root)
+        (self.root / 'etc/uci-defaults/30_luci-theme-glass').write_text('exit 0')
+        with self.assertRaisesRegex(check.RootfsError, 'theme missing from the selector'):
+            check.check_rootfs(self.root)
+
+    def test_legacy_theme_updater_is_rejected(self):
+        (self.root / 'usr/libexec/maofan-upgrade.sh').touch()
+        with self.assertRaisesRegex(check.RootfsError, 'obsolete MaoFan component'):
+            check.check_rootfs(self.root)
+
     def test_wisp_private_state_and_defaults(self):
         local = self.root / 'etc/config/wisp_local'
         local.chmod(0o644)
@@ -120,7 +175,11 @@ class RootfsChecks(unittest.TestCase):
             check.check_rootfs(self.root)
 
     def test_uplink_and_mesh_assets_require_exact_bytes(self):
-        for relative in ('usr/lib/lua/luci/i18n/wrtmesh.zh-cn.lmo',
+        for relative in ('usr/lib/lua/luci/i18n/maofan.zh-cn.lmo',
+                         'www/luci-static/resources/view/maofan/overview.js',
+                         'usr/share/ucode/luci/template/themes/maofan/header.ut',
+                         'etc/uci-defaults/95-dicttech-theme',
+                         'usr/lib/lua/luci/i18n/wrtmesh.zh-cn.lmo',
                          'usr/lib/lua/luci/i18n/wisp.zh-cn.lmo',
                          'usr/share/ucode/wisp/catalog.uc',
                          'usr/share/ucode/wisp/eap.uc',

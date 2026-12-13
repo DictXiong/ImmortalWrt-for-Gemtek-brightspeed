@@ -47,6 +47,32 @@ elif args[0]!='commit': sys.exit(5)
         result = subprocess.run(['/bin/sh', str(script)], env={**os.environ, 'PATH':str(self.root / 'bin') + ':' + os.environ['PATH']}, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_ui_default_preserves_installed_theme_and_language(self):
+        script = ROOT / 'package/dicttech/xr1710g-full/files/95-dicttech-theme'
+        web = self.root / 'www'
+        native = self.root / 'ucode'
+        legacy = self.root / 'lua'
+        for name in ('glass', 'maofan', 'custom', 'retired'):
+            (web / 'luci-static' / name).mkdir(parents=True)
+        for name in ('glass', 'maofan'):
+            (native / name).mkdir(parents=True)
+            (native / name / 'header.ut').touch()
+        (legacy / 'custom').mkdir(parents=True)
+        (legacy / 'custom/header.htm').touch()
+        for selected, expected in [(None, 'maofan'), ('bootstrap', 'maofan'), ('retired', 'maofan'),
+                                   ('maofan', 'maofan'), ('glass', 'glass'), ('custom', 'custom')]:
+            with self.subTest(selected=selected):
+                state = {'luci.main.lang': 'en', 'luci.themes.Glass': '/luci-static/glass'}
+                if selected:
+                    state['luci.main.mediaurlbase'] = '/luci-static/' + selected
+                self.state.write_text(json.dumps(state))
+                state['luci.main.mediaurlbase'] = '/luci-static/' + expected
+                for _ in range(2):
+                    self.run_script(script, (('/www$media', str(web) + '$media'),
+                                             ('/usr/share/ucode/luci/template/themes', native),
+                                             ('/usr/lib/lua/luci/view/themes', legacy)))
+                    self.assertEqual(json.loads(self.state.read_text()), state)
+
     def test_existing_firewall_offload_choices_survive(self):
         before = {'firewall.@defaults[0].flow_offloading':'0', 'firewall.@defaults[0].flow_offloading_hw':'0'}
         self.state.write_text(json.dumps(before)); self.run_script(FIREWALL)
@@ -152,9 +178,12 @@ elif args[0]!='commit': sys.exit(5)
                          result['required_packages'])
         with self.assertRaisesRegex(ValueError, 'requested device and layout'):
             policy.config(w1701k, 'ubi')
-        w1701k.write_text(w1701k.read_text().replace('CONFIG_PACKAGE_luci-theme-glass=y\n', ''))
-        with self.assertRaisesRegex(ValueError, 'luci-theme-glass'):
-            policy.config(w1701k, 'ubi', device='w1701k')
+        complete = w1701k.read_text()
+        for package in ('luci-theme-maofan', 'luci-app-maofan', 'maofan-data', 'maofan-stun', 'luci-theme-glass'):
+            with self.subTest(package=package):
+                w1701k.write_text(complete.replace(f'CONFIG_PACKAGE_{package}=y\n', ''))
+                with self.assertRaisesRegex(ValueError, package):
+                    policy.config(w1701k, 'ubi', device='w1701k')
 
 
 if __name__ == '__main__': unittest.main()

@@ -239,10 +239,60 @@ def wisp_map(source_root):
     return mapping
 
 
+def maofan_map(source_root):
+    packages = source_root / 'feeds/maofan/packages'
+    theme = packages / 'luci-theme-maofan'
+    app = packages / 'luci-app-maofan'
+    mapping = {}
+    for directory, prefix in ((theme / 'root', ''), (theme / 'htdocs', 'www/'),
+                              (theme / 'ucode/template', 'usr/share/ucode/luci/template/'),
+                              (app / 'root', ''), (app / 'htdocs', 'www/'),
+                              (packages / 'maofan-data/root', '')):
+        for source in directory.rglob('*'):
+            if source.is_file() or source.is_symlink():
+                relative = prefix + str(source.relative_to(directory))
+                require(relative not in mapping, 'duplicate MaoFan installation path')
+                mapping[relative] = source
+    require({'etc/init.d/maofan-collector', 'etc/config/maofan', 'usr/libexec/rpcd/maofan',
+             'etc/uci-defaults/30-luci-theme-maofan', 'usr/share/maofan/snapshot.uc',
+             'usr/share/luci/menu.d/zzz-luci-app-maofan.json', 'usr/share/rpcd/acl.d/luci-app-maofan.json',
+             'usr/share/ucode/luci/template/themes/maofan/header.ut',
+             'usr/share/ucode/luci/template/themes/maofan/sysauth.ut',
+             'www/luci-static/maofan/theme.js', 'www/luci-static/resources/maofan/dashboard.js',
+             'www/luci-static/resources/view/maofan/overview.js'} <= set(mapping),
+            'incomplete MaoFan package source')
+    return mapping
+
+
+def check_themes(rootfs):
+    for name, script in (('Maofan', '30-luci-theme-maofan'), ('Glass', '30_luci-theme-glass')):
+        relative = 'etc/uci-defaults/' + script
+        safe_ancestors(rootfs, relative)
+        require(regular(rootfs / relative), 'missing theme registration: ' + relative)
+        contents = (rootfs / relative).read_text()
+        require('mediaurlbase' not in contents, 'theme registration must preserve user choice: ' + relative)
+        require(f'luci.themes.{name}=/luci-static/{name.lower()}' in contents,
+                'theme missing from the selector: ' + name)
+        header = f'usr/share/ucode/luci/template/themes/{name.lower()}/header.ut'
+        safe_ancestors(rootfs, header)
+        require(regular(rootfs / header), 'missing native theme header: ' + name)
+    stun = 'usr/libexec/maofan-stun'
+    safe_ancestors(rootfs, stun)
+    require(regular(rootfs / stun) and os.access(rootfs / stun, os.X_OK), 'MaoFan STUN helper missing')
+    for relative in ('usr/libexec/maofan-upgrade.sh', 'usr/share/maofan/upgrade.uc',
+                     'usr/share/maofan/static_ip.uc', 'usr/share/maofan/wallpapers.uc'):
+        safe_ancestors(rootfs, relative)
+        require(not os.path.lexists(rootfs / relative), 'obsolete MaoFan component: ' + relative)
+
+
 def compiled_translation(source_root, name):
     compiler = source_root / 'staging_dir/hostpkg/bin/po2lmo'
-    package = (pinned_wrtmesh(source_root) / 'feed/wrtmesh' if name == 'wrtmesh'
-               else source_root / 'package/dicttech' / name)
+    if name == 'wrtmesh':
+        package = pinned_wrtmesh(source_root) / 'feed/wrtmesh'
+    elif name == 'maofan':
+        package = source_root / 'feeds/maofan/packages/luci-app-maofan'
+    else:
+        package = source_root / 'package/dicttech' / name
     source = package / 'po/zh_Hans' / f'{name}.po'
     require(regular(compiler) and os.access(compiler, os.X_OK), f'{name} translation compiler missing')
     require(regular(source), f'{name} translation source missing')
@@ -258,6 +308,7 @@ GENERATOR_FILES = {
     'usr/share/ucode/wifi/supplicant.uc': 'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/supplicant.uc',
     'etc/board.d/02_network': 'target/linux/airoha/an7581/base-files/etc/board.d/02_network',
     'lib/preinit/81_xr1710g_network_role': 'package/dicttech/xr1710g-full/files/81_xr1710g_network_role',
+    'etc/uci-defaults/95-dicttech-theme': 'package/dicttech/xr1710g-full/files/95-dicttech-theme',
     'etc/uci-defaults/99-xr1710g-network-role': 'package/dicttech/xr1710g-full/files/99-xr1710g-network-role',
     'lib/wifi/mac80211.uc': 'package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc',
     'etc/board.d/03_wifi_defaults': 'package/network/config/airoha-an7581-mt7996-board/files/etc/board.d/03_wifi_defaults',
@@ -529,6 +580,7 @@ def check_rootfs(rootfs, source_root=REPO, manifest=None, role=None):
     mapping.update(roaming_map(source_root))
     wisp = wisp_map(source_root)
     mapping.update(wisp)
+    mapping.update(maofan_map(source_root))
     cli = cli_map(source_root)
     mapping.update(cli)
     history = history_sources(source_root)
@@ -543,7 +595,8 @@ def check_rootfs(rootfs, source_root=REPO, manifest=None, role=None):
     require(regular(wifi) and wifi.stat().st_size > 0, 'LuCI Wi-Fi Overview module missing or empty')
     require(not re.search(rb'''["'](?:xrmesh|wrtmesh)["']''', wifi.read_bytes()),
             'legacy wrtmesh integration remains in the LuCI Wi-Fi Overview module')
-    for name in ('wrtmesh', 'wisp'):
+    check_themes(rootfs)
+    for name in ('wrtmesh', 'wisp', 'maofan'):
         translation = f'usr/lib/lua/luci/i18n/{name}.zh-cn.lmo'
         safe_ancestors(rootfs, translation)
         rows.append(compare_bytes(compiled_translation(source_root, name), rootfs / translation, translation))

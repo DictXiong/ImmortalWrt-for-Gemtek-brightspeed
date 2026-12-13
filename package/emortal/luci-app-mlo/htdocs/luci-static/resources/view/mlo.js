@@ -77,7 +77,7 @@ function radioMap(radios) {
 function renderBadge(label, background, foreground) {
 	return E('span', {
 		'style': 'display:inline-block;margin:0 .35em .35em 0;padding:.15em .55em;border-radius:999px;background:%s;color:%s;font-size:12px;line-height:1.3;white-space:nowrap;'.format(background, foreground || '#fff')
-	}, label);
+	}, [ label ]);
 }
 
 function renderMetaLine(label, value) {
@@ -89,19 +89,6 @@ function renderMetaLine(label, value) {
 
 function compactChildren(items) {
 	return items.filter(item => item !== null && item !== undefined && item !== false);
-}
-
-function renderJoinedValues(values, mapper) {
-	let out = [];
-
-	for (let i = 0; i < values.length; i++) {
-		if (i > 0)
-			out.push(', ');
-
-		out.push(mapper(values[i], i));
-	}
-
-	return out;
 }
 
 function replaceNode(oldNode, newNode) {
@@ -281,10 +268,12 @@ function collectSummary(runtime, radios) {
 
 function renderMetric(label, value) {
 	return E('div', {
-		'style': 'flex:1 1 10em;min-width:10em;padding:.85em 1em;border:1px solid #d7d7d7;border-radius:10px;background:#fafafa;'
+		'class': 'mlo-metric',
+		'style': 'flex:1 1 10em;min-width:0;padding:.85em 1em;border-radius:10px;overflow-wrap:anywhere;' +
+			'border:1px solid var(--border-color-medium,#d7d7d7);background:var(--background-color-medium,#fafafa);color:var(--text-color-high,#222);'
 	}, [
-		E('div', { 'style': 'font-size:12px;color:#666;margin-bottom:.25em;' }, label),
-		E('div', { 'style': 'font-size:22px;font-weight:600;line-height:1.2;' }, value)
+		E('div', { 'style': 'font-size:12px;color:var(--text-color-medium,#666);margin-bottom:.25em;' }, [ label ]),
+		E('div', { 'style': 'font-size:22px;font-weight:600;line-height:1.2;' }, [ value ])
 	]);
 }
 
@@ -292,7 +281,7 @@ function renderSummaryBox(runtime, summary, addApMlo, addStaMlo, refreshStatus) 
 	let warningList = summary.warnings.length
 		? E('ul', { 'style': 'margin:.75em 0 0 1.2em;' },
 			summary.warnings.map(w => E('li', { 'style': 'margin:.25em 0;' }, w)))
-		: E('div', { 'style': 'margin-top:.75em;color:#2f6f3e;' },
+		: E('div', { 'class': 'mlo-healthy', 'style': 'margin-top:.75em;color:#2f6f3e;' },
 			_('Runtime detection looks healthy. Auto-generated MLD names appear as <code>ap-mldX</code> or <code>sta-mldX</code>.'));
 
 		return E('div', {
@@ -344,30 +333,30 @@ function renderSectionOverview(section_id, radiosByName) {
 	let issues = [];
 
 	if (cfg.mlo == '1' && devices.length < 2)
-		issues.push(E('div', { 'style': 'color:#b94a48;margin-top:.25em;' }, _('Needs at least two radios')));
+		issues.push(E('div', { 'class': 'mlo-error', 'style': 'color:#b94a48;margin-top:.25em;' }, _('Needs at least two radios')));
 
 	if (cfg.mlo == '1' && cfg.mode == 'ap' && ![ 'sae', 'sae-mixed', 'owe' ].includes(cfg.encryption))
-		issues.push(E('div', { 'style': 'color:#8a6d3b;margin-top:.25em;' }, _('AP MLO is usually paired with WPA3-SAE or OWE')));
+		issues.push(E('div', { 'class': 'mlo-warning', 'style': 'color:#8a6d3b;margin-top:.25em;' }, _('AP MLO is usually paired with WPA3-SAE or OWE')));
 
 	if (cfg.mlo == '1' && cfg.ifname && cfg.ifname.indexOf('mld') < 0)
-		issues.push(E('div', { 'style': 'color:#8a6d3b;margin-top:.25em;' }, _('Custom ifname overrides the default ap-mldX / sta-mldX naming')));
+		issues.push(E('div', { 'class': 'mlo-warning', 'style': 'color:#8a6d3b;margin-top:.25em;' }, _('Custom ifname overrides the default ap-mldX / sta-mldX naming')));
 
-		return E('div', {
-			'data-mlo-overview-section': section_id,
-			'style': 'min-width:17em;'
-		}, [
-			E('div', { 'style': 'margin-bottom:.2em;' }, [
+	return E('div', {
+		'data-mlo-overview-section': section_id,
+		'style': 'min-width:17em;'
+	}, [
+		E('div', { 'style': 'margin-bottom:.2em;' }, [
 			renderBadge(cfg.mlo == '1' ? _('MLO') : _('Single-link'), cfg.mlo == '1' ? '#2d6cdf' : '#6c757d'),
 			renderBadge((cfg.mode || 'ap').toUpperCase(), '#495057'),
 			renderBadge(cfg.disabled == '1' ? _('Disabled') : _('Enabled'), cfg.disabled == '1' ? '#b94a48' : '#2f6f3e')
-			]),
-			renderMetaLine(_('SSID'), cfg.ssid || E('em', _('unset'))),
-			renderMetaLine(_('Radios'), devices.length
-				? renderJoinedValues(devices, dev => radiosByName[dev] ? radioLabel(radiosByName[dev]) : dev)
-				: E('em', _('none'))),
-			renderMetaLine(_('Networks'), networks.length ? networks.join(', ') : E('em', _('none'))),
-			renderMetaLine(_('Security'), cfg.encryption || E('em', _('unset'))),
-			issues
+		]),
+		renderMetaLine(_('SSID'), cfg.ssid || E('em', _('unset'))),
+		renderMetaLine(_('Radios'), devices.length
+			? devices.map(dev => radiosByName[dev] ? radioLabel(radiosByName[dev]) : dev).join(', ')
+			: E('em', _('none'))),
+		renderMetaLine(_('Networks'), networks.length ? networks.join(', ') : E('em', _('none'))),
+		renderMetaLine(_('Security'), cfg.encryption || E('em', _('unset'))),
+		...issues
 	]);
 }
 
@@ -381,7 +370,7 @@ function renderRuntimeCell(section_id, runtime) {
 			'style': 'min-width:15em;'
 		}, [
 			renderBadge(_('Disabled'), '#b94a48'),
-			E('div', { 'style': 'margin-top:.25em;color:#666;' }, _('Section is disabled in UCI'))
+			E('div', { 'style': 'margin-top:.25em;color:var(--text-color-medium,#666);' }, _('Section is disabled in UCI'))
 		]);
 	}
 
@@ -391,9 +380,9 @@ function renderRuntimeCell(section_id, runtime) {
 			'style': 'min-width:15em;'
 		}, [
 			renderBadge(_('No runtime state'), '#6c757d'),
-			E('div', { 'style': 'margin-top:.25em;color:#666;' }, _('No active interface was reported yet')),
+			E('div', { 'style': 'margin-top:.25em;color:var(--text-color-medium,#666);' }, _('No active interface was reported yet')),
 			cfg.mlo == '1'
-				? E('div', { 'style': 'margin-top:.25em;color:#8a6d3b;' }, _('Save & Apply, then verify driver support if this persists'))
+				? E('div', { 'class': 'mlo-warning', 'style': 'margin-top:.25em;color:#8a6d3b;' }, _('Save & Apply, then verify driver support if this persists'))
 				: null
 		]);
 	}
@@ -520,7 +509,10 @@ return view.extend({
 		s.tab('security', _('Security'));
 		s.tab('advanced', _('Advanced'));
 
+		// The profile and runtime columns already summarize these settings.
+		// Show the editable fields only in the dialog.
 		o = s.taboption('general', form.Flag, 'disabled', _('Enabled'));
+		o.modalonly = true;
 		o.enabled = '0';
 		o.disabled = '1';
 		o.default = '0';
@@ -528,10 +520,13 @@ return view.extend({
 
 		o = s.taboption('general', form.Flag, 'mlo', _('Enable MLO'),
 			_('When enabled, this <code>wifi-iface</code> spans multiple radios through a multi-value <code>device</code> list.'));
-		o.default = o.enabled;
+		o.modalonly = true;
+		// Existing single-link interfaces may omit mlo. quickAdd() sets it explicitly.
+		o.default = o.disabled;
 		o.rmempty = false;
 
 		o = s.taboption('general', form.ListValue, 'mode', _('Mode'));
+		o.modalonly = true;
 		o.value('ap', _('Access Point'));
 		o.value('sta', _('Client'));
 		o.default = 'ap';
@@ -539,6 +534,7 @@ return view.extend({
 
 		o = s.taboption('general', form.MultiValue, 'device', _('Radio devices'),
 			_('Select one radio for normal Wi-Fi, or two or more radios for MLO.'));
+		o.modalonly = true;
 		for (let radio of radios)
 			o.value(radio['.name'], radioLabel(radio));
 		o.rmempty = true;
@@ -566,6 +562,7 @@ return view.extend({
 		o.modalonly = true;
 
 		o = s.taboption('general', form.Value, 'ssid', _('SSID'));
+		o.modalonly = true;
 		o.datatype = 'maxlength(32)';
 		o.depends('mode', 'ap');
 		o.depends('mode', 'sta');
@@ -576,6 +573,7 @@ return view.extend({
 
 		o = s.taboption('security', form.ListValue, 'encryption', _('Encryption'),
 			_('For AP MLO, WPA3-SAE with Management Frame Protection set to Required is the most compatible starting point in this tree.'));
+		o.modalonly = true;
 		o.value('sae', _('WPA3-SAE'));
 		o.value('sae-mixed', _('WPA2/WPA3 mixed'));
 		o.value('psk2', _('WPA2-PSK'));

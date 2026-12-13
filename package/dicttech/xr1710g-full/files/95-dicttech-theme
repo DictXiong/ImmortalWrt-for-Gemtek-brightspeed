@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# This file was generated entirely by AI.
+# It has not been reviewed line by line by a human.
+
+# Run after theme registration. LuCI initially selects Bootstrap, which Full
+# does not ship. A restored theme that is still installed takes precedence.
+media="$(uci -q get luci.main.mediaurlbase)"
+templates=/usr/share/ucode/luci/template/themes
+case "$media" in
+	/luci-static/?*)
+		# A leftover directory of images alone cannot render a LuCI page.
+		theme="${media##*/}"
+		if [ -d "/www$media" ]; then
+			[ ! -f "$templates/$theme/header.ut" ] || exit 0
+			[ ! -f "/usr/lib/lua/luci/view/themes/$theme/header.htm" ] || exit 0
+		fi
+		;;
+esac
+
+[ -f "$templates/maofan/header.ut" ] || exit 1
+uci -q set luci.main.mediaurlbase=/luci-static/maofan &&
+	uci -q commit luci

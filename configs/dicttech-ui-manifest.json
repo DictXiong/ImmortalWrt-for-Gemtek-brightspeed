@@ -25,7 +25,7 @@
     "mlo-widths": {
       "target": "package/emortal/luci-app-mlo/htdocs/luci-static/resources/view/mlo.js",
       "source_sha256": "5ad4b45cdbfd85de0e22dee326512c238b364fe4eea0bc8512664a0add3d2155",
-      "patched_sha256": "1b7a65e1b39adcc44ca6a98e63d4881eee73c1df419c5ee091f7085c6667a193"
+      "patched_sha256": "0e4a5f1476b9a8474b8f1022f8ea21f398a9accbb30119924761118635e0ef3e"
     },
     "footer-branding": {
       "target": "ucode/template/themes/glass/footer.ut",

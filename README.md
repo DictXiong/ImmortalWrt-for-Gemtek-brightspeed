@@ -17,6 +17,7 @@ W1701K 的 `gemtek_w1701k-ubi` 目标使用原厂一级引导和 UBI 2.0。自�
 >
 > - 新增 W1701K 支持，包括 UBI 2.0 镜像、双 EN8811H 网口和三频无线适配。
 > - [网关与 AP 两种默认角色](docs/xr1710g-full.md)，集成 LuCI 改进、命令行工具、wrtix 和 wrtmesh。
+> - 网关和 AP 全新安装时，LuCI 默认使用 [MaoFan（猫点饭）主题](https://github.com/DictXiong/luci-theme-maofan)，仪表盘集成 wrtmesh 拓扑和客户端视图。保留配置升级时，只要原主题仍可用，LuCI 就会沿用原主题。可在「系统 → 系统 → 语言和界面」中切换到 Glass。
 > - 网关支持 [WISP 无线上联](docs/wisp.md)，可在 LuCI 扫描酒店 Wi-Fi、完成网页登录、配置 802.1X 企业网，并在有线与无线之间自动切换。支持声明式预置和本地保存的上游网络。
 > - [分级启动容错](docs/xr1710g-ap-operations.md)（多次启动失败即自动回退到 failsafe，若再失败则回退到二级 U-Boot 网页恢复），支持保配置迁移，提供 LuCI 状态展示和一次性「重启到 U-Boot」按钮。该功能仅在配合支持该协议的[二级 U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212)时可用。
 > - [Airoha 桥接卸载修复](docs/airoha-bridge-fallback-lifecycle.md)，覆盖转发状态、FDB 生命周期及老化。

@@ -18,6 +18,7 @@ REQUIRED = {
     'firewall4', 'kmod-nft-bridge',
     'kmod-nft-offload', 'luci-app-mlo', 'luci-app-airoha-fancontrol',
     'luci-app-airoha-npu', 'luci-theme-glass', 'dropbear', 'uhttpd',
+    'luci-theme-maofan', 'luci-app-maofan', 'maofan-data', 'maofan-stun',
     'luci-i18n-base-zh-cn', 'luci-i18n-glass-zh-cn', 'luci-i18n-airoha-npu-zh-cn',
     'zsh', 'vim-full', 'tmux', 'less',
     'git-http', 'rsync', 'luci-app-airoha-factory',

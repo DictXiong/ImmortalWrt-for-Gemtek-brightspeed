@@ -1,0 +1,12 @@
+--- a/root/etc/uci-defaults/30_luci-theme-glass
++++ b/root/etc/uci-defaults/30_luci-theme-glass
+@@ -3,9 +3,6 @@
+ # Always keep Glass in the theme list so it remains selectable in LuCI
+ uci -q set luci.themes.Glass=/luci-static/glass
+ 
+-# Set as default only on fresh install -- don't stomp user choice on upgrade
+-[ "$PKG_UPGRADE" = 1 ] || uci -q set luci.main.mediaurlbase=/luci-static/glass
+-
+ uci -q commit luci
+ rm -f /tmp/luci-indexcache /tmp/luci-modulecache
+ 
