@@ -2,47 +2,84 @@
 
 [![Build](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/actions/workflows/xr1710g-release.yml/badge.svg?branch=master)](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/actions/workflows/xr1710g-release.yml)
 [![Latest release](https://img.shields.io/github/v/release/DictXiong/ImmortalWrt-for-Gemtek-brightspeed?sort=date)](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest)
-[![Upstream](https://img.shields.io/badge/upstream-naoki66%20%40%209a70b257-blue)](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed/commit/9a70b25731dc64822dcb24cf9a7dbe7a84ed1ba1)
+[![Upstream](https://img.shields.io/badge/upstream-naoki66%20%40%20475b6b67-blue)](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed/commit/475b6b67ca1267cfeeb3ece414b2bd6d2530a1e1)
 [![Kernel](https://img.shields.io/badge/kernel-Linux%206.18-red)](target/linux/generic/kernel-6.18)
 [![SoC](https://img.shields.io/badge/SoC-Airoha%20AN7581GT-orange)](target/linux/airoha/dts/an7581-xr1710g.dts)
 [![License](https://img.shields.io/badge/license-GPL--2.0--only-green)](COPYING)
 [简体中文](README.md)
 
-ImmortalWrt firmware for the Gemtek XR1710G and Quantum Fiber W1701K. Both support tri-band Wi-Fi 7, Airoha management pages and LuCI. The images include [wrtmesh](https://github.com/DictXiong/wrtmesh) for optional wired-backhaul roaming management and [wrtix](https://github.com/DictXiong/wrtix) for optional declarative configuration.
+Tri-band Wi-Fi 7 firmware for the Gemtek XR1710G and Quantum Fiber W1701K. Both models come in [Full Gateway and Full AP](docs/xr1710g-full.md) editions with LuCI, Airoha management pages, zsh, Vim and tmux.
 
-The W1701K target (`gemtek_w1701k-ubi`) uses the vendor first stage and UBI 2.0. In `make menuconfig`, select **Gemtek W1701K (UBI)** under Airoha AN7581. For a config seed, set `CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1701k-ubi=y` and run `make defconfig`.
+[**Download firmware**](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest) · [First installation](docs/xr1710g-ap-operations.en.md#first-installation) · [Keep settings during an upgrade](docs/xr1710g-ap-operations.en.md#keep-settings-during-an-upgrade) · [Wireless uplink](docs/wisp.en.md)
 
-> [!NOTE]
-> **What this fork adds on top of [upstream](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed)**
->
-> - W1701K support for UBI 2.0 images, both EN8811H ports and tri-band Wi-Fi.
-> - [Gateway and AP defaults](docs/xr1710g-full.md), with LuCI improvements, command-line tools, wrtix and wrtmesh.
-> - [MaoFan](https://github.com/DictXiong/luci-theme-maofan) is the default LuCI theme on fresh gateway and AP installs. Its dashboard includes the wrtmesh topology and client views. Upgrades that keep settings retain the selected theme if it is still installed. You can switch to Glass under **System → System → Language and Style**.
-> - [Wireless WAN (WISP)](docs/wisp.en.md) on gateways, with local LuCI scanning, hotel portal sign-in, 802.1X enterprise uplinks, automatic wired failover, managed presets and locally saved networks.
-> - [Staged boot recovery](docs/xr1710g-ap-operations.en.md). Repeated boot failures trigger OpenWrt failsafe. If failsafe also fails, the device enters second-stage U-Boot web recovery. Migration can preserve settings, and LuCI shows recovery status and offers a one-shot **Reboot to U-Boot** button. These recovery features require a [second-stage U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212) that supports the protocol.
-> - [Airoha bridge offload fixes](docs/airoha-bridge-fallback-lifecycle.md) for forwarding state, FDB lifecycle and aging.
+## What this fork adds to [upstream](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed)
 
-## Downloads and initial network settings
+- **W1701K support** covers the UBI 2.0 layout, both EN8811H Ethernet ports and all three Wi-Fi bands.
+- Fresh installs use the [**MaoFan**](https://github.com/DictXiong/luci-theme-maofan) theme by default. The dashboard shows each client's signal strength, negotiated link rates and live upload and download speeds side by side.
+- [**wrtmesh**](https://github.com/DictXiong/wrtmesh) manages roaming across APs with wired backhaul. When enabled, the dashboard shows the Mesh topology and wireless clients on each node.
+- **Full Gateway includes [wireless WAN (WISP)](docs/wisp.en.md) by default.** Find and save Wi-Fi networks under **Network → Wireless uplink** in LuCI. The gateway supports hotel sign-in pages and 802.1X authentication. Automatic mode prefers Ethernet and can switch to a saved Wi-Fi network if the wired link goes down.
+- [**wrtix**](https://github.com/DictXiong/wrtix) provides declarative configuration for multiple devices. Gateways can use upstream Wi-Fi networks provisioned through wrtix alongside those saved locally in LuCI.
+- [**Staged boot recovery**](docs/xr1710g-ap-operations.en.md#daily-operation-and-recovery) works with a compatible second-stage U-Boot. After repeated boot failures the router enters OpenWrt failsafe, then U-Boot web recovery if failsafe also fails.
+- [**Airoha bridge offload fixes**](docs/airoha-bridge-fallback-lifecycle.md) keep bridge port states in sync and correct forwarding database (FDB) aging.
 
-Choose the device, partition layout and role from the [latest release](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest). Releases provide XR1710G Legacy and W1701K UBI 2.0. Use the `-sysupgrade.itb` for an upgrade. The release also includes matching APKs, exact source archives and build manifests. Verify `sha256sums` and back up your settings before flashing.
+## MaoFan dashboard
 
-| Role | Network after a fresh install or factory reset |
+**Full AP · Dark mode**
+
+[![AP dashboard with traffic history, tri-band Wi-Fi, Mesh topology, and signal strength and link rates on other nodes](docs/images/maofan-dashboard-ap.png)](docs/images/maofan-dashboard-ap.png)
+
+<details>
+<summary>Full Gateway · Light mode</summary>
+
+[![Gateway dashboard with the wireless uplink shortcut, WAN status, NAT type and hardware offload](docs/images/maofan-dashboard-gateway.png)](docs/images/maofan-dashboard-gateway.png)
+
+</details>
+
+## Choose an image
+
+This release supports the Legacy layout on the XR1710G and the UBI 2.0 layout on the W1701K. **Do not flash a Legacy image on an XR1710G that uses a full-UBI layout.**
+
+Find your model and role in the table below. In the [latest release](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest), download the file that contains the matching identifier and ends in `-sysupgrade.itb`. Verify it against `sha256sums` and back up your settings before flashing.
+
+| Model and role | Filename identifier |
 | --- | --- |
-| **Gateway** | The WAN port (the left port on the W1701K) acquires an address with DHCP. The LAN serves DHCP at `192.168.1.1` and IPv4 is NATed through the WAN. |
-| **Access point (AP)** | All Ethernet ports share a bridge. Look up its management address in the upstream DHCP lease table. The AP runs no DHCP or IPv6 RA server. |
+| XR1710G Gateway | `xr1710g-gateway-legacy` |
+| XR1710G AP | `xr1710g-ap-legacy` |
+| W1701K Gateway | `w1701k-gateway-ubi` |
+| W1701K AP | `w1701k-ap-ubi` |
 
-Both roles start with LAN-side SSH on port 22, an empty `root` password and Wi-Fi and roaming disabled. Use a trusted network on first boot, set management credentials and select the correct wireless regulatory domain and security settings. A settings-preserving upgrade keeps the existing network settings. Manually installed APKs, especially kernel modules, may need to be reinstalled using builds for the new firmware.
+## First installation and login
 
-## Installation, upgrades and recovery
+If you are starting from stock firmware, back up the critical factory partitions. Follow the serial guide for the [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md) or [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md#w1701k) to install the second-stage U-Boot, then follow the [firmware installation guide](docs/xr1710g-ap-operations.en.md#first-installation).
 
-We recommend [second-stage U-Boot 20261212](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212) for your model. This is the first release with staged boot recovery for the W1701K. You can keep a compatible bootloader and upgrade the firmware and bootloader independently.
+Wi-Fi and roaming are off after a fresh install or factory reset. Connect over Ethernet on a trusted network.
 
-1. **First installation** starts with checking the device, partition layout and the slot format accepted by the current bootloader. Follow the serial guide for [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md) or [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md#w1701k).
-2. **Existing OpenWrt installations** can follow the [settings-preserving upgrade guide](docs/xr1710g-ap-operations.en.md#keep-settings-during-an-upgrade) to verify the image signature and layout. A native firmware upgrade leaves the second-stage U-Boot and partition layout in place.
-3. **Boot recovery** falls back from a normal boot to OpenWrt failsafe and then to U-Boot web recovery when the matching bootloader and persistent state volume are available. LuCI's **System → Reboot** page shows recovery status and offers **Reboot to U-Boot** when available. See [daily operation and recovery](docs/xr1710g-ap-operations.en.md#daily-operation-and-recovery).
+| Role | Ports and management address |
+| --- | --- |
+| **Gateway** | WAN obtains an address via DHCP. The gateway serves DHCP on the LAN and provides IPv4 NAT. Open `192.168.1.1` to manage the router. On the W1701K, the left port is WAN and the yellow port on the right is LAN. |
+| **Access point (AP)** | All Ethernet ports share one bridge. Connect any port to the upstream router and look up the AP in its DHCP lease table. The AP does not serve DHCP or send IPv6 router advertisements. |
+
+Both roles start with an empty `root` password and SSH on LAN port `22`. Set a password immediately, then select your country and configure encryption before enabling Wi-Fi.
+
+## Upgrades and recovery
+
+- [**Keep your settings**](docs/xr1710g-ap-operations.en.md#keep-settings-during-an-upgrade) by upgrading through LuCI or `sysupgrade` on the running system. This leaves the partition layout, second-stage U-Boot and existing network settings in place. To change roles, you also need to change the network configuration.
+- **LuCI** keeps the current theme if it is still installed. Switch between MaoFan and Glass under **System → System → Language and Style**.
+- **Manually installed APKs**, especially kernel modules, may need reinstalling. Use the packages built for the same release, model and role.
+- **Boot recovery** requires a compatible second-stage U-Boot, an original Full image and a working `xr_boot_state` volume. Check the status under **System → Reboot** in LuCI and select **Reboot to U-Boot** when available. See [daily operation and recovery](docs/xr1710g-ap-operations.en.md#daily-operation-and-recovery) for access addresses. Rebuilding the system through web recovery erases your settings.
+
+We recommend [second-stage U-Boot 20261212](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212) for your model. If your bootloader is compatible, you can upgrade the firmware independently. On the W1701K, 20261212 adds staged boot recovery. Web recovery in 20261128 rejects images marked for this feature.
 
 ## Builds and releases
 
-Development takes place on `master`. The [build workflow](.github/workflows/xr1710g-release.yml) builds the gateway and AP roles for both devices from the same pinned source and dependencies. Official tags use the eight-digit release date `YYYYMMDD`. LuCI Overview and `/etc/openwrt_release` show the device, version and short commit. See the [local build and release guide](docs/xr1710g-releases.md) and [firmware components and defaults](docs/xr1710g-full.md).
+The [build workflow](.github/workflows/xr1710g-release.yml) builds all four images from one `master` commit and the same pinned dependencies. Release tags use the date in Beijing time (`YYYYMMDD`). LuCI's **Status → Overview** page and `/etc/openwrt_release` show the version and short commit hash. Each release includes matching APKs, source archives and build manifests.
 
-This firmware is based on [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) and [naoki66's XR1710G work](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed). It draws on [LuCI](https://github.com/immortalwrt/luci), [mt76](https://github.com/openwrt/mt76), and the [Airoha LuCI applications](https://github.com/naoki66/luci-app-airoha). Licensed under [GPL-2.0-only](https://spdx.org/licenses/GPL-2.0-only.html).
+To build for the W1701K, select **Gemtek W1701K (UBI)** under Airoha AN7581 in `make menuconfig`, or set `CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1701k-ubi=y` and run `make defconfig`. This target keeps the vendor first-stage bootloader. See the [local build and release guide](docs/xr1710g-releases.md) and [firmware components and defaults](docs/xr1710g-full.md).
+
+## Upstream projects and credits
+
+This project builds on [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) and [naoki66's XR1710G port](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed). It uses [LuCI](https://github.com/immortalwrt/luci), [mt76](https://github.com/openwrt/mt76) and the [Airoha LuCI applications](https://github.com/naoki66/luci-app-airoha).
+
+The default theme and dashboard are based on [MaoFan by huladabang](https://github.com/huladabang/luci-theme-maofan). [Our fork](https://github.com/DictXiong/luci-theme-maofan) adapts MaoFan to the Gateway and AP roles on both models and integrates wrtmesh. The firmware also includes [Glass by rchen14b](https://github.com/rchen14b/luci-theme-glass).
+
+This repository uses [GPL-2.0-only](COPYING). Bundled components retain their own licenses.

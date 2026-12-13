@@ -2,47 +2,84 @@
 
 [![构建](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/actions/workflows/xr1710g-release.yml/badge.svg?branch=master)](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/actions/workflows/xr1710g-release.yml)
 [![最新发布](https://img.shields.io/github/v/release/DictXiong/ImmortalWrt-for-Gemtek-brightspeed?sort=date)](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest)
-[![Upstream](https://img.shields.io/badge/upstream-naoki66%20%40%209a70b257-blue)](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed/commit/9a70b25731dc64822dcb24cf9a7dbe7a84ed1ba1)
+[![Upstream](https://img.shields.io/badge/upstream-naoki66%20%40%20475b6b67-blue)](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed/commit/475b6b67ca1267cfeeb3ece414b2bd6d2530a1e1)
 [![Kernel](https://img.shields.io/badge/kernel-Linux%206.18-red)](target/linux/generic/kernel-6.18)
 [![SoC](https://img.shields.io/badge/SoC-Airoha%20AN7581GT-orange)](target/linux/airoha/dts/an7581-xr1710g.dts)
 [![License](https://img.shields.io/badge/license-GPL--2.0--only-green)](COPYING)
 [English](README.en.md)
 
-面向 Gemtek XR1710G 和 Quantum Fiber W1701K 的 ImmortalWrt 固件。两款均支持三频 Wi-Fi 7，集成 Airoha 管理页、LuCI、可选的有线回程漫游管理 [wrtmesh](https://github.com/DictXiong/wrtmesh) 和声明式配置工具 [wrtix](https://github.com/DictXiong/wrtix)。
+面向 Gemtek XR1710G 和 Quantum Fiber W1701K 的三频 Wi-Fi 7 固件。两款机型都提供 [Full Gateway 和 Full AP](docs/xr1710g-full.md) 镜像，内置 LuCI、Airoha 管理页，以及 zsh、Vim 和 tmux。
 
-W1701K 的 `gemtek_w1701k-ubi` 目标使用原厂一级引导和 UBI 2.0。自行编译时，在 `make menuconfig` 的 Airoha AN7581 下选择 **Gemtek W1701K (UBI)**，或设置 `CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1701k-ubi=y` 后运行 `make defconfig`。
+[**下载固件**](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest) · [首次安装](docs/xr1710g-ap-operations.md#首次安装) · [保留配置升级](docs/xr1710g-ap-operations.md#保留配置升级) · [无线上联](docs/wisp.md)
 
-> [!NOTE]
-> **本仓在[上游](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed)基础上加入的功能**
->
-> - 新增 W1701K 支持，包括 UBI 2.0 镜像、双 EN8811H 网口和三频无线适配。
-> - [网关与 AP 两种默认角色](docs/xr1710g-full.md)，集成 LuCI 改进、命令行工具、wrtix 和 wrtmesh。
-> - 网关和 AP 全新安装时，LuCI 默认使用 [MaoFan（猫点饭）主题](https://github.com/DictXiong/luci-theme-maofan)，仪表盘集成 wrtmesh 拓扑和客户端视图。保留配置升级时，只要原主题仍可用，LuCI 就会沿用原主题。可在「系统 → 系统 → 语言和界面」中切换到 Glass。
-> - 网关支持 [WISP 无线上联](docs/wisp.md)，可在 LuCI 扫描酒店 Wi-Fi、完成网页登录、配置 802.1X 企业网，并在有线与无线之间自动切换。支持声明式预置和本地保存的上游网络。
-> - [分级启动容错](docs/xr1710g-ap-operations.md)（多次启动失败即自动回退到 failsafe，若再失败则回退到二级 U-Boot 网页恢复），支持保配置迁移，提供 LuCI 状态展示和一次性「重启到 U-Boot」按钮。该功能仅在配合支持该协议的[二级 U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212)时可用。
-> - [Airoha 桥接卸载修复](docs/airoha-bridge-fallback-lifecycle.md)，覆盖转发状态、FDB 生命周期及老化。
+## 本仓在[上游](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed)基础上加入的功能
 
-## 下载和初始网络
+- 新增 **W1701K** 支持，适配 UBI 2.0 分区布局、两个 EN8811H 网口和三频无线。
+- 全新安装默认使用 [**MaoFan（猫点饭）**](https://github.com/DictXiong/luci-theme-maofan) 主题。仪表盘的客户端列表同时显示信号强度、上下行协商速率和实时速率。
+- 集成 [**wrtmesh**](https://github.com/DictXiong/wrtmesh)，支持有线回程下的多 AP 漫游。启用后可在仪表盘查看 Mesh 拓扑和各节点的无线客户端。
+- **Full Gateway 默认内置 [WISP 无线上联](docs/wisp.md)**。在 LuCI「网络 → 无线上联」中可扫描 Wi-Fi、打开酒店认证页面或配置 802.1X。自动模式优先使用有线，断线后可切换到已保存的 Wi-Fi。
+- [**wrtix**](https://github.com/DictXiong/wrtix) 支持多台设备的声明式配置管理。网关可同时使用预置的上游 Wi-Fi 和在 LuCI 本地保存的网络。
+- 支持[**分级启动容错**](docs/xr1710g-ap-operations.md#日常维护与恢复)。配合兼容的二级 U-Boot，连续启动失败后先进入 OpenWrt failsafe。若 failsafe 也无法启动，再进入 U-Boot 网页恢复。
+- 修复 [**Airoha 桥接卸载**](docs/airoha-bridge-fallback-lifecycle.md) 中的端口转发状态同步和转发表（FDB）老化问题。
 
-从[最新发布](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest)按机型、分区布局和角色选择镜像。正式版提供 XR1710G Legacy 和 W1701K UBI 2.0。直接升级使用 `-sysupgrade.itb`，配套 APK、精确源码与构建清单见同一 Release。刷机前核对 `sha256sums` 并备份配置。
+## MaoFan 仪表盘
 
-| 角色 | 首次启动或恢复出厂后的网络 |
+**Full AP · 深色**
+
+[![AP 仪表盘中的流量曲线、三频 Wi-Fi、Mesh 拓扑和对端客户端信号与协商速率](docs/images/maofan-dashboard-ap.png)](docs/images/maofan-dashboard-ap.png)
+
+<details>
+<summary>Full Gateway · 浅色</summary>
+
+[![网关仪表盘中的无线上联入口、WAN 状态、NAT 类型和硬件卸载](docs/images/maofan-dashboard-gateway.png)](docs/images/maofan-dashboard-gateway.png)
+
+</details>
+
+## 选择固件
+
+本版支持 XR1710G 的 Legacy 分区布局和 W1701K 的 UBI 2.0 分区布局。**已迁移到全盘 UBI 的 XR1710G 请勿刷入 Legacy 镜像。**
+
+在[最新发布](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest)中下载文件名包含下表对应标识、以 `-sysupgrade.itb` 结尾的镜像。刷机前请核对 `sha256sums` 并备份配置。
+
+| 机型与角色 | 文件名标识 |
 | --- | --- |
-| **网关（gateway）** | WAN（W1701K 为左口）通过 DHCP 获取地址，LAN 管理地址为 `192.168.1.1`，提供 DHCP，IPv4 经 WAN NAT。 |
-| **接入点（AP）** | 所有电口加入同一网桥，从上游获取管理地址。到上游 DHCP 租约表查找地址。设备不提供 DHCP 或 IPv6 RA。 |
+| XR1710G 网关 | `xr1710g-gateway-legacy` |
+| XR1710G AP | `xr1710g-ap-legacy` |
+| W1701K 网关 | `w1701k-gateway-ubi` |
+| W1701K AP | `w1701k-ap-ubi` |
 
-两种角色均以 LAN 侧 SSH 22 和空密码的 `root` 开始，无线与漫游初始关闭。首次启动应在可信网络中进行，登录后设置管理凭据，并按实际地区选择无线监管域和加密参数。保留配置升级沿用设备已有网络。额外手动安装的 APK 可能需要使用新固件的配套版本重新安装，尤其是内核模块。
+## 首次安装与登录
 
-## 安装、升级和恢复
+从原厂系统刷入时，请先备份关键分区。按 [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md) 或 [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md#w1701k) 的串口指南安装二级 U-Boot，再参照[首次安装说明](docs/xr1710g-ap-operations.md#首次安装)刷入固件。
 
-推荐按机型下载[二级 U-Boot 20261212](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212)。W1701K 从该版起支持分级启动容错。已有兼容引导器可继续使用，固件和引导器可独立升级。
+全新安装或恢复出厂设置后，无线和漫游默认关闭。请用网线接入可信网络。
 
-1. **首次安装**先核对机型、分区布局和当前引导器接受的槽位格式，再按 [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md) 或 [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md#w1701k) 的串口说明操作。
-2. **已有可用系统**按[保留配置的升级说明](docs/xr1710g-ap-operations.md#保留配置升级)验签和核对布局。原生升级不会替换二级 U-Boot 或转换分区。
-3. **启动容错**在配套二级 U-Boot 和持久状态卷可用时，从正常启动逐级进入 OpenWrt failsafe 和 U-Boot 网页恢复。LuCI「系统 → 重启」显示容错状态，并在条件满足时提供「重启到 U-Boot」。步骤和各阶段地址见[日常维护与恢复](docs/xr1710g-ap-operations.md#日常维护与恢复)。
+| 角色 | 接线与管理地址 |
+| --- | --- |
+| **网关** | WAN 通过 DHCP 获取地址。网关提供 DHCP 和 IPv4 NAT，LAN 管理地址为 `192.168.1.1`。W1701K 左口为 WAN，右侧黄色口为 LAN。 |
+| **接入点（AP）** | 所有网口桥接，任选一口连接上游路由器，在上游 DHCP 租约表中查找管理地址。AP 不提供 DHCP 服务，也不发送 IPv6 RA。 |
+
+两种角色的初始账号均为 `root`，密码为空，LAN 侧 SSH 端口为 `22`。首次登录后请立即设置密码，再按所在地区设置无线国家代码和加密方式，启用 Wi-Fi。
+
+## 升级与恢复
+
+- 在当前系统中用 LuCI 或 `sysupgrade` [**保留配置升级**](docs/xr1710g-ap-operations.md#保留配置升级)。原分区布局、二级 U-Boot 和网络设置都会保留。切换网关与 AP 角色还需调整网络配置。
+- 保留配置升级时，LuCI 会沿用仍可用的主题。要切换 MaoFan 和 Glass，请打开「系统 → 系统 → 语言和界面」。
+- **手动安装的 APK** 可能需要重装，尤其是内核模块。请使用同一版本、机型和角色的配套包。
+- **启动容错**需要兼容的二级 U-Boot、原始 Full 镜像和有效的 `xr_boot_state` 状态卷。在 LuCI「系统 → 重启」中可查看状态，条件满足时可选择「重启到 U-Boot」。各阶段的接入地址见[日常维护与恢复](docs/xr1710g-ap-operations.md#日常维护与恢复)。通过网页恢复重建系统会清除配置。
+
+推荐使用同机型的[二级 U-Boot 20261212](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212)。已有兼容引导器的设备可单独升级固件。W1701K 从该版起支持分级启动容错，旧版 20261128 的网页恢复会拒绝带容错标记的镜像。
 
 ## 构建与发布
 
-`master` 是开发主线。[构建工作流](.github/workflows/xr1710g-release.yml)从同一源码和依赖锁构建两款机型的网关与 AP 镜像。正式版以八位日期 `YYYYMMDD` 为标签，LuCI 概览和 `/etc/openwrt_release` 显示机型、版本和提交短哈希。见[本地构建与发布流程](docs/xr1710g-releases.md)和[固件组件与默认配置](docs/xr1710g-full.md)。
+[构建工作流](.github/workflows/xr1710g-release.yml)从 `master` 的同一提交和固定的依赖版本生成四份镜像。正式版标签采用北京时间的发布日期 `YYYYMMDD`。LuCI「状态 → 概览」和 `/etc/openwrt_release` 显示固件版本和提交短哈希。每版同时提供配套 APK、源码归档和构建清单。
 
-本项目基于 [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) 与 [naoki66 的 XR1710G 工作](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed)。相关上游包括 [LuCI](https://github.com/immortalwrt/luci)、[mt76](https://github.com/openwrt/mt76) 和 [Airoha LuCI 应用](https://github.com/naoki66/luci-app-airoha)。许可证为 [GPL-2.0-only](https://spdx.org/licenses/GPL-2.0-only.html)。
+自行编译 W1701K 时，在 `make menuconfig` 的 Airoha AN7581 子目标下选择 **Gemtek W1701K (UBI)**，或设置 `CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1701k-ubi=y` 后运行 `make defconfig`。该目标保留原厂一级引导。详见[本地构建与发布流程](docs/xr1710g-releases.md)和[固件组件与默认配置](docs/xr1710g-full.md)。
+
+## 上游与致谢
+
+本项目基于 [ImmortalWrt](https://github.com/immortalwrt/immortalwrt) 和 [naoki66 的 XR1710G 适配](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed)，使用 [LuCI](https://github.com/immortalwrt/luci)、[mt76](https://github.com/openwrt/mt76) 和 [Airoha LuCI 应用](https://github.com/naoki66/luci-app-airoha)。
+
+默认主题和仪表盘源自 [huladabang 的 MaoFan（猫点饭）](https://github.com/huladabang/luci-theme-maofan)。[本项目维护的 MaoFan 分支](https://github.com/DictXiong/luci-theme-maofan)适配了两款设备的网关和 AP 模式，并集成 wrtmesh。固件也保留了 [rchen14b 的 Glass 主题](https://github.com/rchen14b/luci-theme-glass)。
+
+本仓遵循 [GPL-2.0-only](COPYING)，各组件保留各自的许可证。

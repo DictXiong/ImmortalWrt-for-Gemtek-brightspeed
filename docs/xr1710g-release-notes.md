@@ -1,14 +1,14 @@
-首次在同一个 Release 提供 Gemtek XR1710G 和 Quantum Fiber W1701K 的 Full 固件。W1701K 加入双 EN8811H 网口与三频无线适配，使用 UBI 2.0。保留配置升级沿用当前网络设置。
+本版为 XR1710G Legacy 和 W1701K UBI 2.0 各提供 Full Gateway 与 Full AP 镜像。[查看两种角色的仪表盘](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/tree/20261214#readme)。
 
-- **网关（gateway）**：首次启动时 WAN 获取 DHCP 地址，LAN 在 `192.168.1.1` 提供 DHCP 与 IPv4 NAT。
-- **接入点（AP）**：首次启动时桥接所有电口，从上游 DHCP 获取管理地址。AP 自身不提供 DHCP 或 IPv6 RA。
+## 本版更新
 
-本版内置内核和模块 BTF、CAKE、NFQUEUE 和 bridger。CAKE 和 NFQUEUE 随镜像提供，默认没有整形配置或排队规则。bridger 和 IRQ 亲和性调优默认关闭。
+- **网关内置 [WISP 无线上联](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/20261214/docs/wisp.md)**。在 LuCI「网络 → 无线上联」里即可扫描、保存和切换 Wi-Fi。支持打开酒店认证页面、接入 802.1X 企业网，以及在有线和无线上联之间自动切换。本地网络可与 wrtix 预置的网络共存。AP 角色不启用无线上联。
+- **全新安装默认使用 [MaoFan](https://github.com/DictXiong/luci-theme-maofan/releases/tag/20261214)**。仪表盘并排显示客户端的信号强度、协商速率和实时速率。保留配置升级会沿用仍可用的原主题，可在「系统 → 系统 → 语言和界面」切换。
+- **[wrtmesh v6.5.3](https://github.com/DictXiong/wrtmesh/releases/tag/v6.5.3)** 在仪表盘展示 Mesh 拓扑和对端客户端，手机上可纵向查看。速率箭头以客户端为准，↓ 为下载，↑ 为上传。
+- 更新至 [wrtix v1.2.3](https://github.com/DictXiong/wrtix/releases/tag/v1.2.3)，修复 LuCI 的 MLO 多射频列表和提示文字显示。
 
-两个角色的首次启动均关闭无线和漫游。设置管理凭据后，再配置无线和远程访问。独立的 wrtix 与 wrtmesh 源码版本和归档校验值见各角色构建清单。
+## 安装与升级
 
-20261128 重新发布的四个镜像内置 wrtmesh 6.5.2，支持为 Mesh 对端元数据请求强制使用 HTTPS，也支持跟随同一对端的 HTTP 到 HTTPS 跳转。此版本使用新提交后缀，下载时请使用本页更新后的校验文件。
-
-推荐按机型下载[二级 U-Boot 20261212](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212)，已有兼容引导器可继续使用。W1701K 从该版起支持分级启动容错。配合持久状态卷，两款机型的 AP 和网关均支持分级启动容错与一次性「重启到 U-Boot」。详情见 [Full 固件安装、升级与恢复](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/master/docs/xr1710g-ap-operations.md)。
-
-下载与设备角色和布局匹配的 `-sysupgrade.itb`，刷写前核对 `sha256sums` 并备份设置。手动安装的 APK 可能需要使用新固件的配套版本重新安装，尤其是内核模块。普通固件升级保留现有分区和二级 U-Boot。
+1. 按机型、分区布局和角色选择 `-sysupgrade.itb`，核对 `sha256sums` 并备份设置。保留配置升级沿用现有网络设置，手动安装的 APK 可能需要用新版本重装。普通升级保留现有分区和二级 U-Boot。
+2. 全新安装的网关默认由 WAN 获取 DHCP 地址，在 LAN 的 `192.168.1.1` 提供 DHCP 和 IPv4 NAT。AP 桥接所有电口，从上游 DHCP 获取管理地址。两种角色首次启动均关闭无线和漫游，请先设置管理密码。
+3. 推荐按机型使用[二级 U-Boot 20261212](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212)，已有兼容引导器可继续使用。分级启动容错和一次性「重启到 U-Boot」需要适配的引导器与持久状态卷。详见[安装、升级与恢复](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/blob/20261214/docs/xr1710g-ap-operations.md)。
