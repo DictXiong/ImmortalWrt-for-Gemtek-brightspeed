@@ -170,6 +170,10 @@ jobs:
             | tee bin/targets/airoha/an7581/dicttech-factory-ui-tests.json
           rootfs=$(find build_dir -maxdepth 2 -type d -name root-airoha -print -quit)
           test -n "$rootfs"
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/dicttech-ui/node_modules/playwright" \
+          LUCI_STATIC_DIR="$rootfs/www/luci-static" \
+            node package/dicttech/wisp/tests/frontend.cjs \
+            | tee bin/targets/airoha/an7581/dicttech-wisp-ui-tests.log
           WRTMESH_PLAYWRIGHT="$RUNNER_TEMP/dicttech-ui/node_modules/playwright" \
             node "$WRTMESH_SOURCE/tests/test-luci-browser.cjs" feeds/luci "$rootfs" \
             | tee bin/targets/airoha/an7581/dicttech-wrtmesh-ui-tests.log

@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Only netifd device names and the IP family are passed to the probe.
+# Use a fixed URL, never follow a redirect, and discard the portal body.
+case "$1" in ''|*[!a-zA-Z0-9_.-]*) exit 1;; esac
+case "$2" in 4|6) ;; *) exit 1;; esac
+request() {
+	curl -q "-$2" -s --noproxy '*' --interface "if!$1" --max-time 4 \
+		--max-filesize 1024 --proto '=http' -H 'Cache-Control: no-cache' \
+		-w '|%{http_code}' "$3" 2>/dev/null
+}
+first=$(request "$1" "$2" http://detectportal.firefox.com/success.txt)
+case "$first" in
+	'success|200'|'success
+|200') echo online; exit 0;;
+esac
+second=$(request "$1" "$2" http://connectivitycheck.platform.hicloud.com/generate_204)
+case "$second" in
+	'|204') echo online; exit 0;;
+esac
+case "$first $second" in
+	*'|200'*|*'|3'[0-9][0-9]*|*'|511'*) echo portal;;
+	*) echo offline;;
+esac

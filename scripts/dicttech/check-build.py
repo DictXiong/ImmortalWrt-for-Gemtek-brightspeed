@@ -12,7 +12,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED = {
-    'wrtix-agent', 'xr1710g-full', 'xr1710g-cli', 'wrtmesh', 'wpad-mesh-mbedtls', 'hostapd-utils', 'jq',
+    'wrtix-agent', 'xr1710g-full', 'xr1710g-cli', 'wrtmesh', 'wisp', 'luci-app-wisp', 'wpad-mesh-mbedtls', 'hostapd-utils', 'jq',
     'airoha-an7581-mt7996-board',
     'curl', 'coreutils-timeout', 'flock', 'umdns', 'arp-scan', 'arp-scan-database',
     'firewall4', 'kmod-nft-bridge',

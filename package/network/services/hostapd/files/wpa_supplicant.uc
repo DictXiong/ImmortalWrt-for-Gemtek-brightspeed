@@ -1287,10 +1287,18 @@ function iface_eapol_count(ifname, ev)
 	if (!counts)
 		return;
 
-	if (index(ev, "CTRL-EVENT-EAP-SUCCESS") == 0)
+	// Keep only the category, never a certificate subject or the raw event.
+	if (index(ev, "CTRL-EVENT-EAP-STARTED") == 0)
+		delete counts.last_error;
+	else if (index(ev, "CTRL-EVENT-EAP-SUCCESS") == 0) {
 		counts.success++;
-	else if (index(ev, "CTRL-EVENT-EAP-FAILURE") == 0)
+		delete counts.last_error;
+	} else if (index(ev, "CTRL-EVENT-EAP-TLS-CERT-ERROR") == 0)
+		counts.last_error = "certificate";
+	else if (index(ev, "CTRL-EVENT-EAP-FAILURE") == 0) {
 		counts.failure++;
+		counts.last_error ??= "authentication";
+	}
 }
 
 function ctrl_int(value)
@@ -1316,6 +1324,7 @@ function iface_eapol_status(ifname, iface)
 		mib: ctrl_reply_parse(iface.ctrl("MIB"), "dot1xSupp"),
 		success_count: counts.success ?? 0,
 		failure_count: counts.failure ?? 0,
+		last_error: counts.last_error ?? "",
 	};
 }
 

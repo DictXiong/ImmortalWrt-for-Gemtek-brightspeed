@@ -1,0 +1,443 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-wisp\n"
+"PO-Revision-Date: 2026-12-13 02:24+0800\n"
+"Last-Translator: OpenAI Codex\n"
+"Language-Team: Simplified Chinese\n"
+"Language: zh_Hans\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Enter the complete 802.1X credentials for this network."
+msgstr "请为此网络填写完整的 802.1X 凭据。"
+
+msgid "Check the EAP method and inner authentication."
+msgstr "请检查 EAP 方法和内部认证方式。"
+
+msgid "Enter the full DNS name of the authentication server."
+msgstr "请输入认证服务器的完整 DNS 名称。"
+
+msgid "Use system CAs or choose a valid CA certificate."
+msgstr "请选择系统 CA 或有效的 CA 证书。"
+
+msgid "Enter a valid identity of 1–253 bytes."
+msgstr "请输入有效的身份标识，长度为 1–253 字节。"
+
+msgid "Check the client certificate, private key and passphrase."
+msgstr "请检查客户端证书、私钥及其口令。"
+
+msgid "Enter a password of 1–253 bytes."
+msgstr "请输入长度为 1–253 字节的密码。"
+
+msgid "Choose a readable file up to 12 KiB."
+msgstr "请选择一个不超过 12 KiB 且可读取的文件。"
+
+msgid "Replace 802.1X credentials"
+msgstr "更换 802.1X 凭据"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Choose a server trust option and check the certificate settings."
+msgstr "请选择服务器信任方式，并检查证书设置。"
+
+msgid "Skip verification (insecure)"
+msgstr "跳过服务器证书校验（不安全）"
+
+msgid "Server verification off"
+msgstr "未校验服务器证书"
+
+msgid "The router cannot verify the server identity. An impostor could collect your authentication data."
+msgstr "路由器无法核实服务器身份，冒充的服务器可能获取你的认证信息。"
+
+msgid "An unverified TTLS/PAP server can read your password."
+msgstr "使用 TTLS/PAP 时，未经校验的服务器可以直接读取你的密码。"
+
+msgid "Custom CA"
+msgstr "自定义 CA"
+
+msgid "System CAs"
+msgstr "系统 CA"
+
+msgid "EAP method"
+msgstr "EAP 方法"
+
+msgid "Inner authentication"
+msgstr "内部认证方式"
+
+msgid "Server trust"
+msgstr "服务器信任来源"
+
+msgid "CA certificate"
+msgstr "CA 证书"
+
+msgid "Client certificate"
+msgstr "客户端证书"
+
+msgid "Client private key"
+msgstr "客户端私钥"
+
+msgid "Choose PEM or DER files up to 12 KiB each. Use a trusted connection to the router."
+msgstr "请选择 PEM 或 DER 文件，单个不超过 12 KiB。请通过可信连接访问路由器。"
+
+msgid "Identity"
+msgstr "身份标识"
+
+msgid "Anonymous identity (optional)"
+msgstr "匿名身份（可选）"
+
+msgid "Authentication server name"
+msgstr "认证服务器名称"
+
+msgid "Enter the exact DNS name on the server certificate, as supplied by the network operator."
+msgstr "请填写网络管理方提供的服务器证书上的完整 DNS 名称，必须精确匹配。"
+
+msgid "Private key passphrase (optional)"
+msgstr "私钥口令（可选）"
+
+msgid "Automatic"
+msgstr "自动"
+
+msgid "Wired only"
+msgstr "仅有线"
+
+msgid "Prefer wireless"
+msgstr "无线优先"
+
+msgid "Open"
+msgstr "开放"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Wired"
+msgstr "有线"
+
+msgid "Connecting…"
+msgstr "正在连接…"
+
+msgid "Online"
+msgstr "已联网"
+
+msgid "Sign-in required"
+msgstr "需要网页认证"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "Idle"
+msgstr "空闲"
+
+msgid "Connection error"
+msgstr "连接错误"
+
+msgid "Wireless paused"
+msgstr "无线已暂停"
+
+msgid "Limited connectivity"
+msgstr "连接受限"
+
+msgid "802.1X authentication failed. Check the EAP method and credentials."
+msgstr "802.1X 认证失败，请检查 EAP 方法和凭据。"
+
+msgid "Server certificate rejected. Check the server name, trusted CA and router clock."
+msgstr "服务器证书校验失败，请检查服务器名称、受信任的 CA 和路由器时间。"
+
+msgid "The connection timed out."
+msgstr "连接超时。"
+
+msgid "The upstream network conflicts with the current configuration."
+msgstr "上游网络与当前配置冲突。"
+
+msgid "The wireless uplink keeps disconnecting."
+msgstr "无线上联反复断开。"
+
+msgid "The upstream network did not assign an address."
+msgstr "上游网络没有分配地址。"
+
+msgid "The upstream network has no Internet access."
+msgstr "上游网络无法访问互联网。"
+
+msgid "The requested radio is unavailable."
+msgstr "所选无线设备不可用。"
+
+msgid "Unable to configure the wireless uplink."
+msgstr "无法配置无线上联。"
+
+msgid "The upstream subnet overlaps a local network. Choose a different network."
+msgstr "上游网段与本地网段重叠，请选择其他网络。"
+
+msgid "The radio is busy. Try again shortly."
+msgstr "无线设备正忙，请稍后再试。"
+
+msgid "The wired uplink is unavailable."
+msgstr "有线上联不可用。"
+
+msgid "This operation is not supported."
+msgstr "不支持此操作。"
+
+msgid "Invalid network identifier."
+msgstr "网络标识无效。"
+
+msgid "Check the network settings and try again."
+msgstr "请检查网络设置后重试。"
+
+msgid "Select an uplink mode."
+msgstr "请选择上联模式。"
+
+msgid "Enter a network name of 1–32 bytes."
+msgstr "请输入 1–32 字节的网络名称。"
+
+msgid "Unsupported security type."
+msgstr "不支持此加密方式。"
+
+msgid "Use 8–63 bytes for the password. WPA2-PSK also accepts 64 hexadecimal digits."
+msgstr "密码长度应为 8–63 字节。WPA2-PSK 也支持 64 位十六进制密钥。"
+
+msgid "Enter the password for this network."
+msgstr "请输入此网络的密码。"
+
+msgid "Select at least one band. 6 GHz requires WPA3-SAE or WPA3-Enterprise."
+msgstr "请至少选择一个频段。6 GHz 需要使用 WPA3-SAE 或 WPA3-Enterprise。"
+
+msgid "MLO requires 5 and 6 GHz with WPA3-SAE or WPA3-Enterprise."
+msgstr "MLO 需要同时选择 5 GHz 和 6 GHz，并使用 WPA3-SAE 或 WPA3-Enterprise。"
+
+msgid "Enter a valid BSSID or leave it empty."
+msgstr "请输入有效的 BSSID，或留空。"
+
+msgid "Enter an integer between 0 and 1000."
+msgstr "请输入 0 到 1000 之间的整数。"
+
+msgid "The network no longer exists. Refresh the page."
+msgstr "此网络已不存在，请刷新页面。"
+
+msgid "Wireless uplink is disabled."
+msgstr "无线上联已禁用。"
+
+msgid "Unable to read the uplink configuration."
+msgstr "无法读取上联配置。"
+
+msgid "Unable to save the changes."
+msgstr "无法保存更改。"
+
+msgid "The network list is full. Forget a local network first."
+msgstr "网络列表已满，请先移除一个本地网络。"
+
+msgid "Scan failed. Try a different band."
+msgstr "扫描失败，请尝试其他频段。"
+
+msgid "The router is busy. Try again shortly."
+msgstr "路由器正忙，请稍后再试。"
+
+msgid "Unable to reach the uplink service. Check your connection to the router."
+msgstr "无法访问上联服务，请检查与路由器的连接。"
+
+msgid "The uplink service could not complete this operation."
+msgstr "上联服务无法完成此操作。"
+
+msgid "Hidden network"
+msgstr "隐藏网络"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Security"
+msgstr "加密方式"
+
+msgid "Any access point"
+msgstr "任意接入点"
+
+msgid "Connect automatically"
+msgstr "自动连接"
+
+msgid "Hidden SSID"
+msgstr "隐藏 SSID"
+
+msgid "Multi-link operation (MLO)"
+msgstr "多链路操作（MLO）"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Open networks have no password. Only enable automatic connections if you trust this network."
+msgstr "开放网络没有密码。请仅在信任此网络时开启自动连接。"
+
+msgid "Required"
+msgstr "必需"
+
+msgid "Blank keeps saved password"
+msgstr "留空保留已保存的密码"
+
+msgid "Changes are stored on this router. Restore defaults to remove all local changes."
+msgstr "更改仅保存在本机。恢复默认值会清除此网络上的所有本地更改。"
+
+msgid "Network name (SSID)"
+msgstr "网络名称（SSID）"
+
+msgid "Advanced settings"
+msgstr "高级设置"
+
+msgid "6 GHz requires WPA3-SAE or WPA3-Enterprise. For MLO, select only 5 and 6 GHz."
+msgstr "6 GHz 需要使用 WPA3-SAE 或 WPA3-Enterprise。启用 MLO 时请只选 5 GHz 和 6 GHz。"
+
+msgid "BSSID"
+msgstr "BSSID"
+
+msgid "Lock to this access point"
+msgstr "锁定此接入点"
+
+msgid "Priority (higher first)"
+msgstr "优先级（数值越大越优先）"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Save and connect"
+msgstr "保存并连接"
+
+msgid "Edit network"
+msgstr "编辑网络"
+
+msgid "Add network"
+msgstr "添加网络"
+
+msgid "Frequency band"
+msgstr "频段"
+
+msgid "Scan"
+msgstr "扫描"
+
+msgid "Nearby networks"
+msgstr "附近的网络"
+
+msgid "Filter by SSID or BSSID"
+msgstr "按 SSID 或 BSSID 筛选"
+
+msgid "Scanning…"
+msgstr "正在扫描…"
+
+msgid "No networks found on this band."
+msgstr "此频段未发现网络。"
+
+msgid "Channel"
+msgstr "信道"
+
+msgid "Unsupported security"
+msgstr "不支持的加密方式"
+
+msgid "Add"
+msgstr "添加"
+
+msgid "VPN active"
+msgstr "VPN 已启用"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "No matching network found."
+msgstr "未找到匹配的网络。"
+
+msgid "Open the sign-in page"
+msgstr "打开认证页面"
+
+msgid "Open this link on a device connected to this router and sign in to the upstream network."
+msgstr "请使用已连接本路由器的设备打开此链接，完成上游网络认证。"
+
+msgid "Restore defaults"
+msgstr "恢复默认值"
+
+msgid "Disable"
+msgstr "禁用"
+
+msgid "Forget"
+msgstr "忘记"
+
+msgid "Discard local changes and use the managed settings again?"
+msgstr "放弃本地更改并恢复预置配置吗？"
+
+msgid "Stop using this managed network? You can restore it later."
+msgstr "停用此预置网络吗？之后可以恢复。"
+
+msgid "Disable this network and discard its local changes and credentials? Restoring it will use the latest managed settings."
+msgstr "禁用此网络并清除本地修改和凭据吗？恢复时将使用最新的预置配置。"
+
+msgid "Remove this network and its saved credentials from this router?"
+msgstr "从本机移除此网络和已保存的凭据吗？"
+
+msgid "Managed"
+msgstr "预置"
+
+msgid "Local"
+msgstr "本地"
+
+msgid "Modified"
+msgstr "已修改"
+
+msgid "Manual only"
+msgstr "仅手动连接"
+
+msgid "In use"
+msgstr "使用中"
+
+msgid "Selected"
+msgstr "已选定"
+
+msgid "Priority"
+msgstr "优先级"
+
+msgid "Connect"
+msgstr "连接"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Wireless uplink is disabled by the managed configuration."
+msgstr "预置配置已禁用无线上联。"
+
+msgid "Wireless connections are paused until you resume or pick a network."
+msgstr "无线连接已暂停。点击“恢复连接”或选择一个网络即可继续。"
+
+msgid "Preferred network"
+msgstr "手动指定的网络"
+
+msgid "This selection survives restarts. Resume or switch modes to clear it."
+msgstr "重启后仍会优先连接此网络。点击下方的恢复按钮或切换模式可取消指定。"
+
+msgid "Resume automatic selection"
+msgstr "恢复自动选择"
+
+msgid "Resume configured mode"
+msgstr "恢复当前模式"
+
+msgid "Prefer wired access. Use saved Wi-Fi networks when the wired uplink is unavailable."
+msgstr "优先使用有线，有线上联不可用时连接已保存的无线网络。"
+
+msgid "Choose Automatic or Prefer wireless to enable automatic Wi-Fi connections."
+msgstr "选择“自动”或“无线优先”即可自动连接无线网络。"
+
+msgid "Try saved Wi-Fi networks first. Use Ethernet if Wi-Fi is unavailable."
+msgstr "优先连接已保存的无线网络。无线不可用时使用有线。"
+
+msgid "Resume wireless connections"
+msgstr "恢复连接"
+
+msgid "Disconnect"
+msgstr "断开连接"
+
+msgid "Restore mode"
+msgstr "恢复默认模式"
+
+msgid "Wireless uplink"
+msgstr "无线上联"
+
+msgid "Saved networks"
+msgstr "已保存的网络"
+
+msgid "No saved networks. Scan for a nearby network or enter its name manually."
+msgstr "还没有已保存的网络。请扫描附近的网络，或手动输入网络名称。"
+
+msgid "Network saved. Could not connect."
+msgstr "网络已保存，但连接失败。"

@@ -1,0 +1,11 @@
+{
+	"admin/network/wisp": {
+		"title": "Wireless uplink",
+		"order": 16,
+		"action": { "type": "view", "path": "network/wisp" },
+		"depends": {
+			"acl": [ "luci-app-wisp" ],
+			"uci": { "network": { "wan": "interface" } }
+		}
+	}
+}

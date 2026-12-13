@@ -17,6 +17,7 @@ The W1701K target (`gemtek_w1701k-ubi`) uses the vendor first stage and UBI 2.0.
 >
 > - W1701K support for UBI 2.0 images, both EN8811H ports and tri-band Wi-Fi.
 > - [Gateway and AP defaults](docs/xr1710g-full.md), with LuCI improvements, command-line tools, wrtix and wrtmesh.
+> - [Wireless WAN (WISP)](docs/wisp.en.md) on gateways, with local LuCI scanning, hotel portal sign-in, 802.1X enterprise uplinks, automatic wired failover, managed presets and locally saved networks.
 > - [Staged boot recovery](docs/xr1710g-ap-operations.en.md). Repeated boot failures trigger OpenWrt failsafe. If failsafe also fails, the device enters second-stage U-Boot web recovery. Migration can preserve settings, and LuCI shows recovery status and offers a one-shot **Reboot to U-Boot** button. These recovery features require a [second-stage U-Boot](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212) that supports the protocol.
 > - [Airoha bridge offload fixes](docs/airoha-bridge-fallback-lifecycle.md) for forwarding state, FDB lifecycle and aging.
 

@@ -44,6 +44,17 @@ root = sys.argv[1]
 print(shlex.join(['qemu-aarch64', '-L', root, root + '/usr/bin/ucode', '-L', root + '/usr/lib/ucode']))
 PY
   )
+  python3 package/dicttech/wisp/tests/catalog.py --ucode "$ucode" \
+   2>&1 | tee "$reports/dicttech-wisp-catalog-tests.log"
+  python3 package/dicttech/wisp/tests/enterprise.py --ucode "$ucode" \
+   --modules "$rootfs/usr/share/ucode" \
+   2>&1 | tee "$reports/dicttech-wisp-enterprise-tests.log"
+  python3 package/dicttech/wisp/tests/runtime.py --ucode "$ucode" \
+   --modules "$rootfs/usr/share/ucode/wisp" \
+   2>&1 | tee "$reports/dicttech-wisp-runtime-tests.log"
+  qemu-aarch64 -L "$rootfs" "$rootfs/usr/bin/ucode" -L "$rootfs/usr/lib/ucode" \
+   -L "$rootfs/usr/share/ucode" package/dicttech/wisp/tests/policy.uc \
+   2>&1 | tee "$reports/dicttech-wisp-policy-tests.log"
   python3 scripts/dicttech/tests/wifihistory/test_history.py --ucode "$ucode" \
    2>&1 | tee "$reports/dicttech-history-tests.log"
   python3 "$WRTMESH_SOURCE/tests/test-mesh.py" --c7-rootfs "$rootfs" \

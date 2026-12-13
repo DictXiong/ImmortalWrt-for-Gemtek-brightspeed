@@ -1,0 +1,217 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Use LuCI's native section, modal and button styles. Scope layout to this view. */
+#wisp [hidden], .wisp-modal [hidden],
+.wisp-group:empty, .wisp-error:empty {
+	display: none !important;
+}
+
+.wisp-group {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .55rem;
+	min-width: 0;
+}
+
+.wisp-group.right {
+	justify-content: flex-end;
+	margin-top: 1rem;
+}
+
+.wisp-header, .wisp-row {
+	justify-content: space-between;
+	gap: 1rem;
+}
+
+#wisp .wisp-header h3 {
+	margin: 0;
+}
+
+.wisp-header, .wisp-row:not(:last-child) {
+	padding-bottom: 1rem;
+}
+
+.wisp-row {
+	padding-top: 1rem;
+	border-top: 1px solid var(--color-separator, #8884);
+}
+
+.wisp-description {
+	flex: 1 1 17rem;
+	min-width: 0;
+}
+
+.wisp-ssid {
+	font-weight: 600;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.wisp-note, .wisp-source {
+	font-size: .875em;
+	line-height: 1.55;
+	color: var(--color-text-secondary, inherit);
+	overflow-wrap: anywhere;
+}
+
+.wisp-note {
+	margin-top: .35rem;
+}
+
+.wisp-error, .wisp-warning {
+	display: block;
+	overflow-wrap: anywhere;
+	border-left: .2rem solid var(--color-danger, #c5352b);
+	padding: .4rem .75rem;
+	margin: .75rem 0;
+}
+
+.wisp-state::before {
+	content: "";
+	display: inline-block;
+	width: .65rem;
+	height: .65rem;
+	border-radius: 50%;
+	margin-right: .5rem;
+	background: var(--color-text-tertiary, #888);
+}
+
+.wisp-state:is([data-state="online"], [data-state="wired"])::before {
+	background: var(--color-success, #258344);
+}
+
+.wisp-state:is([data-state="portal"], [data-state="connecting"], [data-state="limited"])::before {
+	background: var(--color-warning, #bc7b00);
+}
+
+.wisp-state:is([data-state="offline"], [data-state="error"])::before {
+	background: var(--color-danger, #c5352b);
+}
+
+.wisp-signal {
+	white-space: nowrap;
+	font-size: .875em;
+	font-variant-numeric: tabular-nums;
+}
+
+.wisp-signal i {
+	display: inline-block;
+	width: .22em;
+	height: .3em;
+	margin-right: .12em;
+	border-radius: .05em;
+	background: currentColor;
+	opacity: .2;
+}
+
+.wisp-signal i:nth-child(2) { height: .55em; }
+.wisp-signal i:nth-child(3) { height: .8em; }
+.wisp-signal i:last-child { height: 1.05em; margin-right: .4em; }
+.wisp-signal i.active { opacity: 1; }
+
+.wisp-portal, .wisp-modes, .wisp-results, .wisp-preference, .wisp-note + .wisp-group {
+	margin-top: 1rem;
+}
+
+.wisp-modal .wisp-filter {
+	margin-top: .75rem;
+	max-width: 100%;
+	font-size: 16px;
+}
+
+.wisp-results {
+	max-height: min(50vh, 28rem);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding-inline: .25rem;
+}
+
+#modal_overlay .wisp-modal .wisp-results:empty {
+	display: none;
+}
+
+#wisp .wisp-modes [aria-pressed="true"] {
+	opacity: 1;
+}
+
+.wisp-form, .wisp-advanced[open] > :not(summary) {
+	margin-top: .85rem;
+}
+
+.wisp-form, .wisp-fields {
+	display: grid;
+	gap: .85rem;
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.wisp-field {
+	min-width: 0;
+	display: grid;
+	gap: .3rem;
+}
+
+.wisp-field input, .wisp-field select {
+	width: 100%;
+	max-width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+}
+
+.wisp-check {
+	display: inline-flex;
+	align-items: center;
+	gap: .4rem;
+	padding-right: .5rem;
+	cursor: pointer;
+}
+
+.wisp-advanced summary {
+	cursor: pointer;
+	font-weight: 500;
+}
+
+.wisp-modal .cbi-button, #wisp .cbi-button {
+	max-width: 100%;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.wisp-modal [aria-busy="true"], #wisp[aria-busy="true"] {
+	cursor: progress;
+}
+
+@media (max-width: 600px) {
+	#modal_overlay > .modal.wisp-modal {
+		width: calc(100% - 1.5rem);
+		min-width: 0;
+		padding: 1rem;
+	}
+
+	.wisp-header, .wisp-row {
+		gap: .75rem;
+	}
+
+	.wisp-field input, .wisp-field select {
+		font-size: 16px;
+	}
+
+	.wisp-note, .wisp-source, .wisp-signal {
+		font-size: 13px;
+	}
+
+	#wisp .cbi-button, .wisp-modal .cbi-button {
+		min-height: 40px;
+		font-size: 13px;
+		padding: .5rem .65rem;
+	}
+
+	#wisp .wisp-modes .cbi-button {
+		flex: 1 1 min-content;
+		padding-inline: .25rem;
+		overflow-wrap: normal;
+	}
+
+	.wisp-modes {
+		align-items: stretch;
+	}
+}

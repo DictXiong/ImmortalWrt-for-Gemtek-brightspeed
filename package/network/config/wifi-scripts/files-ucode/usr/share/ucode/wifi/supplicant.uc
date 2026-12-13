@@ -108,7 +108,9 @@ function setup_sta(data, config, phy_features) {
 	set_default(config, 'multi_profile', 1);
 	set_default(config, 'default_disabled', 0);
 
-	config.scan_ssid = 1;
+	// Only send directed probes for explicitly hidden WISP networks.
+	// Keep the existing default for other clients.
+	config.scan_ssid = config['.wisp_bands'] && !config['.wisp_hidden'] ? 0 : 1;
 
 	switch(config.mode) {
 	case 'sta':
@@ -316,6 +318,27 @@ function wiphy_frequencies(phy, band, radio) {
 }
 
 
+function wisp_station(sta) {
+	// Resolve credentials only inside the supplicant writer. No paths,
+	// identity or private material travel in procd or netifd service data.
+	let secret = json(fs.readfile('/var/run/wisp/credential', 65536));
+	if (!secret || sta.mode != 'sta' || sta.ifname != 'wisp0' ||
+	    !sta['.wisp_token'] || sta['.wisp_token'] !== secret.token ||
+	    sta.ssid !== secret.ssid || sta.encryption !== secret.encryption)
+		return null;
+	if (secret.eap) {
+		let eap = require('wisp.eap');
+		if (!eap.enterprise(sta.encryption) || secret.key != null)
+			return null;
+		let options = eap.configure(secret.eap, append_raw, network_append);
+		return options ? { ...sta, ...options } : null;
+	}
+	if (!(sta.encryption in ['psk2', 'sae', 'sae-mixed']) ||
+	    !secret.key || match(secret.key, /[[:cntrl:]]/))
+		return null;
+	return { ...sta, key: secret.key };
+}
+
 export function generate(config_list, data, interface) {
 	flush_network();
 
@@ -342,12 +365,53 @@ export function generate(config_list, data, interface) {
 	if (wildcard(data.config.htmode ?? '', 'EHT*'))
 		phy_features.cipher_gcmp256 = iface.phy_cipher_gcmp256(wiphy_info(data.phy));
 
-	setup_sta(data.config, interface.config, phy_features);
+	let sta = interface.config;
+	if (sta['.wisp_token'] != null) {
+		try {
+			sta = wisp_station(sta);
+		} catch (e) {
+			sta = null;
+		}
+		if (!sta) {
+			netifd.setup_failed('INVALID_STA_CREDENTIAL');
+			return 1;
+		}
+	}
+	// The global freq_list controls discovery. Cached affiliated BSSes
+	// from other radios can still be used during ML association, so limit
+	// the network itself too. Keep EHT available for single-link clients.
+	if (sta['.wisp_bands']) {
+		let freqs = [];
+		for (let i, band in sta['.wisp_bands']) {
+			let allowed = wiphy_frequencies(data.phy, band, sta.radios[i]);
+			if (!length(allowed)) {
+				netifd.setup_failed('INVALID_STA_BAND');
+				return 1;
+			}
+			push(freqs, ...allowed);
+		}
+		if (!sta.mlo)
+			append('driver_param', 'disable_mlo=1');
+		network_append('freq_list', freqs);
+	}
+	setup_sta(data.config, sta, phy_features);
 
 	let file_name = `/var/run/wpa-supplicant-${interface.config.ifname}.conf`;
 	if (fs.stat(file_name))
 		fs.rename(file_name, file_name + '.prev');
-	dump_network(file_name);
+	if (sta['.wisp_token']) {
+		let body = dump_network();
+		let file = fs.open(file_name, 'wx', 0600);
+		// ujail runs wpa_supplicant as network:network. Keep the
+		// config root-owned, readable only by the daemon group.
+		if (!file || file.write(body) != length(body) || !file.close() ||
+		    !fs.chown(file_name, 0, 'network') || !fs.chmod(file_name, 0640)) {
+			netifd.setup_failed('STA_CONFIG_WRITE_FAILED');
+			return 1;
+		}
+	} else {
+		dump_network(file_name);
+	}
 
 	let config = {
 		mode: interface.config.mode,

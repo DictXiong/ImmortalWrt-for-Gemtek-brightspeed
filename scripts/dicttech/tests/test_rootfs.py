@@ -41,13 +41,20 @@ class RootfsChecks(unittest.TestCase):
             shutil.copyfile(source, target)
         (self.root / check.WIFI_OVERVIEW).write_text('/* Native LuCI Wi-Fi Overview fixture */\n')
         translation = b'synthetic immutable compiled translation\n'
-        patcher = patch.object(check, 'wrtmesh_translation', return_value=translation)
+        patcher = patch.object(check, 'compiled_translation', return_value=translation)
         patcher.start()
         self.addCleanup(patcher.stop)
-        target = self.root / 'usr/lib/lua/luci/i18n/wrtmesh.zh-cn.lmo'
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(translation)
-        target.chmod(0o644)
+        for name in ('wrtmesh', 'wisp'):
+            target = self.root / f'usr/lib/lua/luci/i18n/{name}.zh-cn.lmo'
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(translation)
+            target.chmod(0o644)
+        for relative, source in check.wisp_map(check.REPO).items():
+            target = self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            if relative.startswith('etc/config/'):
+                target.chmod(0o600)
         for relative, source in check.cli_map(check.REPO).items():
             target = self.root / relative; target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
@@ -102,8 +109,24 @@ class RootfsChecks(unittest.TestCase):
         self.assertFalse(report['clean_image']['preset_root_password'])
         self.assertEqual(report['clean_image']['preset_authorized_keys'], 'absent')
 
-    def test_wrtmesh_overview_translation_and_stylesheet_require_exact_bytes(self):
+    def test_wisp_private_state_and_defaults(self):
+        local = self.root / 'etc/config/wisp_local'
+        local.chmod(0o644)
+        with self.assertRaisesRegex(check.RootfsError, 'WISP file mode'):
+            check.check_rootfs(self.root)
+        local.chmod(0o600)
+        (self.root / 'etc/config/wisp').write_text("config wisp 'main'\n")
+        with self.assertRaisesRegex(check.RootfsError, 'personal asset'):
+            check.check_rootfs(self.root)
+
+    def test_uplink_and_mesh_assets_require_exact_bytes(self):
         for relative in ('usr/lib/lua/luci/i18n/wrtmesh.zh-cn.lmo',
+                         'usr/lib/lua/luci/i18n/wisp.zh-cn.lmo',
+                         'usr/share/ucode/wisp/catalog.uc',
+                         'usr/share/ucode/wisp/eap.uc',
+                         'usr/share/ucode/wifi/supplicant.uc',
+                         'usr/share/hostap/wpa_supplicant.uc',
+                         'www/luci-static/resources/view/network/wisp.js',
                          'www/luci-static/resources/wrtmesh.css', check.WRTMESH_OVERVIEW):
             with self.subTest(relative=relative):
                 path = self.root / relative

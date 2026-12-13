@@ -213,20 +213,49 @@ def roaming_map(source_root):
     return mapping
 
 
-def wrtmesh_translation(source_root):
+def wisp_map(source_root):
+    package = source_root / 'package/dicttech/wisp'
+    # The station writer resolves credentials and the supplicant reports EAP
+    # failures. A stale copy of either breaks the WISP interface contract.
+    network = source_root / 'package/network'
+    mapping = {
+        'usr/share/ucode/wifi/supplicant.uc': network / 'config/wifi-scripts/files-ucode/usr/share/ucode/wifi/supplicant.uc',
+        'usr/share/hostap/wpa_supplicant.uc': network / 'services/hostapd/files/wpa_supplicant.uc',
+    }
+    for subtree in ('files', 'luci'):
+        directory = package / subtree
+        for source in directory.rglob('*'):
+            if source.is_file() or source.is_symlink():
+                relative = str(source.relative_to(directory))
+                require(relative not in mapping, 'duplicate WISP installation path')
+                mapping[relative] = source
+    require({'etc/config/wisp_local', 'etc/init.d/wisp', 'usr/libexec/wisp.uc', 'usr/libexec/wisp-probe',
+             'usr/share/luci/menu.d/luci-app-wisp.json', 'usr/share/rpcd/acl.d/luci-app-wisp.json',
+             'www/luci-static/resources/view/network/wisp.js',
+             'www/luci-static/resources/view/network/wisp.css',
+             *('usr/share/ucode/wisp/' + name + '.uc' for name in
+               ('catalog', 'eap', 'link', 'policy', 'setup', 'scan'))} <= set(mapping),
+            'incomplete WISP package source')
+    return mapping
+
+
+def compiled_translation(source_root, name):
     compiler = source_root / 'staging_dir/hostpkg/bin/po2lmo'
-    source = pinned_wrtmesh(source_root) / 'feed/wrtmesh/po/zh_Hans/wrtmesh.po'
-    require(regular(compiler) and os.access(compiler, os.X_OK), 'wrtmesh translation compiler missing')
-    require(regular(source), 'wrtmesh translation source missing')
-    with tempfile.TemporaryDirectory(prefix='wrtmesh-translation-') as directory:
-        output = Path(directory) / 'wrtmesh.zh-cn.lmo'
+    package = (pinned_wrtmesh(source_root) / 'feed/wrtmesh' if name == 'wrtmesh'
+               else source_root / 'package/dicttech' / name)
+    source = package / 'po/zh_Hans' / f'{name}.po'
+    require(regular(compiler) and os.access(compiler, os.X_OK), f'{name} translation compiler missing')
+    require(regular(source), f'{name} translation source missing')
+    with tempfile.TemporaryDirectory(prefix=f'{name}-translation-') as directory:
+        output = Path(directory) / f'{name}.zh-cn.lmo'
         result = subprocess.run([str(compiler), str(source), str(output)],
                                 capture_output=True, timeout=10)
-        require(result.returncode == 0 and regular(output), 'wrtmesh translation compilation failed')
+        require(result.returncode == 0 and regular(output), f'{name} translation compilation failed')
         return output.read_bytes()
 
 
 GENERATOR_FILES = {
+    'usr/share/ucode/wifi/supplicant.uc': 'package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/supplicant.uc',
     'etc/board.d/02_network': 'target/linux/airoha/an7581/base-files/etc/board.d/02_network',
     'lib/preinit/81_xr1710g_network_role': 'package/dicttech/xr1710g-full/files/81_xr1710g_network_role',
     'etc/uci-defaults/99-xr1710g-network-role': 'package/dicttech/xr1710g-full/files/99-xr1710g-network-role',
@@ -304,7 +333,9 @@ def check_unprovisioned(rootfs, source_root, role=None):
     require(directory.is_dir() and not directory.is_symlink() and directory.stat().st_mode & 0o777 == 0o700,
             'private deployment directory must be regular 0700')
     require(not list(directory.iterdir()), 'virgin rootfs contains deployment state or secrets')
-    forbidden = ('etc/dicttech-ap', 'etc/dicttech-setup', 'etc/dicttech-ap-bootstrap-key',
+    require(not preset_sections(rootfs / 'etc/config/wisp_local'),
+            'virgin rootfs contains local wireless uplinks')
+    forbidden = ('etc/config/wisp', 'etc/dicttech-ap', 'etc/dicttech-setup', 'etc/dicttech-ap-bootstrap-key',
                  'usr/share/dicttech-ap', 'usr/share/dicttech-setup', 'usr/share/dicttech-cli',
                  'usr/libexec/dicttech-setup', 'usr/libexec/dicttech-cli',
                  'root/.zshrc', 'root/.vimrc', 'root/.tmux.conf', 'etc/wrtmesh/migration')
@@ -496,6 +527,8 @@ def check_rootfs(rootfs, source_root=REPO, manifest=None, role=None):
         safe_ancestors(rootfs, relative)
     mapping = profile_map(source_root)
     mapping.update(roaming_map(source_root))
+    wisp = wisp_map(source_root)
+    mapping.update(wisp)
     cli = cli_map(source_root)
     mapping.update(cli)
     history = history_sources(source_root)
@@ -510,11 +543,17 @@ def check_rootfs(rootfs, source_root=REPO, manifest=None, role=None):
     require(regular(wifi) and wifi.stat().st_size > 0, 'LuCI Wi-Fi Overview module missing or empty')
     require(not re.search(rb'''["'](?:xrmesh|wrtmesh)["']''', wifi.read_bytes()),
             'legacy wrtmesh integration remains in the LuCI Wi-Fi Overview module')
-    translation = 'usr/lib/lua/luci/i18n/wrtmesh.zh-cn.lmo'
-    safe_ancestors(rootfs, translation)
-    rows.append(compare_bytes(wrtmesh_translation(source_root), rootfs / translation, translation))
-    require((rootfs / translation).stat().st_mode & 0o7777 == 0o644,
-            'wrtmesh translation has unexpected mode')
+    for name in ('wrtmesh', 'wisp'):
+        translation = f'usr/lib/lua/luci/i18n/{name}.zh-cn.lmo'
+        safe_ancestors(rootfs, translation)
+        rows.append(compare_bytes(compiled_translation(source_root, name), rootfs / translation, translation))
+        require((rootfs / translation).stat().st_mode & 0o7777 == 0o644,
+                f'{name} translation has unexpected mode')
+    for relative in wisp:
+        mode = 0o755 if relative.startswith(('etc/init.d/', 'usr/libexec/')) else (
+            0o600 if relative.startswith('etc/config/') else 0o644)
+        require((rootfs / relative).stat().st_mode & 0o7777 == mode,
+                'invalid installed WISP file mode: ' + relative)
     for relative in cli:
         require((rootfs / relative).stat().st_mode & 0o7777 == 0o644,
                 'invalid installed CLI file mode: ' + relative)

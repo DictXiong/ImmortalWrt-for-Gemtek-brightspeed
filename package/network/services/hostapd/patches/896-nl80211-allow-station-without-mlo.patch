@@ -1,0 +1,21 @@
+Subject: [PATCH] nl80211: allow a station to opt out of MLO without disabling EHT
+
+A one-link MLD still uses a separate link address and MLD bookkeeping.
+An AP and a station sharing a single radio can require a non-MLD station,
+even when both peers support EHT. Allow the per-interface driver_param
+to suppress the MLO capability during supplicant initialization. Other
+interfaces sharing the same wiphy retain their capabilities.
+
+--- a/src/drivers/driver_nl80211.c
++++ b/src/drivers/driver_nl80211.c
+@@ -11058,7 +11058,10 @@ static int nl80211_set_param(void *priv,
+ 	if (os_strstr(param, "full_ap_client_state=0"))
+ 		drv->capa.flags &= ~WPA_DRIVER_FLAGS_FULL_AP_CLIENT_STATE;
+ 
++	if (os_strstr(param, "disable_mlo=1"))
++		drv->capa.flags2 &= ~WPA_DRIVER_FLAGS2_MLO;
++
+ 	if (os_strstr(param, "ap_neg_ttlm=0"))
+ 		drv->capa.flags2 &= ~WPA_DRIVER_FLAGS2_AP_NEG_TTLM;
+ 
+ 	if (os_strstr(param, "no_rrm=1")) {
