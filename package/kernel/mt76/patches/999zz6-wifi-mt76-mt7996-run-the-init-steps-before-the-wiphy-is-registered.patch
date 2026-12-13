@@ -1,0 +1,174 @@
+From 87476415cd05fedd68fac401bf1f046a19ea4ae6 Mon Sep 17 00:00:00 2001
+From: Felix Fietkau <nbd@nbd.name>
+Date: Sun, 13 Dec 2026 22:48:19 +0100
+Subject: [PATCH] wifi: mt76: mt7996: run the init steps before the wiphy is
+ registered
+
+mt7996_register_device() queues init_work, which sends the EEPROM
+buffer to the firmware and sets up the MAC, beamforming and the
+duplicate WTBL range, only after mt76_register_device() registered the
+wiphy. User space can bring an interface up in that window.
+flush_work() in mt7996_start() then returns at once for the work that
+is not queued yet, and the driver configures a device that is not set
+up.
+
+Run the init steps in mt7996_register_device() before the wiphy is
+registered, as mt7996_mac_restart() runs them. This also covers ops
+such as mt7996_set_rts_threshold() that send MCU commands without a
+start. Keep the LED mux setup after the registration, since
+mt76_led_init() sets the LED pin there, and the mux setup reads it.
+
+Fixes: 98686cd21624 ("wifi: mt76: mt7996: add driver for MediaTek Wi-Fi 7 (802.11be) devices")
+Signed-off-by: Felix Fietkau <nbd@nbd.name>
+Ported on top of local init_work serialization and coredump failure unwind.
+---
+diff --git a/mt7996/init.c b/mt7996/init.c
+index a24dc75..72579a7 100644
+--- a/mt7996/init.c
++++ b/mt7996/init.c
+@@ -850,6 +850,17 @@ static void mt7996_mac_init_basic_rates(struct mt7996_dev *dev)
+ 	}
+ }
+ 
++void mt7996_init_led_mux(struct mt7996_dev *dev)
++{
++	u32 reg;
++
++	if (!IS_ENABLED(CONFIG_MT76_LEDS))
++		return;
++
++	reg = dev->mphy.leds.pin ? MT_LED_GPIO_MUX3 : MT_LED_GPIO_MUX2;
++	mt76_rmw_field(dev, reg, MT_LED_GPIO_SEL_MASK, 4);
++}
++
+ void mt7996_mac_init(struct mt7996_dev *dev)
+ {
+ #define HIF_TXD_V2_1	0x21
+@@ -858,11 +869,6 @@ void mt7996_mac_init(struct mt7996_dev *dev)
+ 
+ 	mt76_clear(dev, MT_MDP_DCR2, MT_MDP_DCR2_RX_TRANS_SHORT);
+ 
+-	if (IS_ENABLED(CONFIG_MT76_LEDS)) {
+-		i = dev->mphy.leds.pin ? MT_LED_GPIO_MUX3 : MT_LED_GPIO_MUX2;
+-		mt76_rmw_field(dev, i, MT_LED_GPIO_SEL_MASK, 4);
+-	}
+-
+ 	/* rro module init */
+ 	if (dev->hif2) {
+ 		if (mt76_npu_device_active(&dev->mt76))
+@@ -1030,19 +1036,6 @@ mt7996_unregister_phy(struct mt7996_phy *phy)
+ 		mt7996_unregister_thermal(phy);
+ }
+ 
+-static void mt7996_init_work(struct work_struct *work)
+-{
+-	struct mt7996_dev *dev = container_of(work, struct mt7996_dev,
+-				 init_work);
+-
+-	mutex_lock(&dev->mt76.mutex);
+-	mt7996_mcu_set_eeprom(dev);
+-	mt7996_mac_init(dev);
+-	mt7996_txbf_init(dev);
+-	mt7996_mcu_set_dup_wtbl(dev);
+-	mutex_unlock(&dev->mt76.mutex);
+-}
+-
+ void mt7996_wfsys_reset(struct mt7996_dev *dev)
+ {
+ 	if (!is_mt7990(&dev->mt76)) {
+@@ -1549,7 +1542,6 @@ static int mt7996_init_hardware(struct mt7996_dev *dev)
+ 		mt76_rmw(dev, MT_AFE_CTL_BAND_PLL_03(MT_BAND1), MT_AFE_CTL_BAND_PLL_03_MSB_EN, 0);
+ 	}
+ 
+-	INIT_WORK(&dev->init_work, mt7996_init_work);
+ 	INIT_WORK(&dev->wed_rro.work, mt7996_wed_rro_work);
+ 	INIT_LIST_HEAD(&dev->wed_rro.poll_list);
+ 	INIT_LIST_HEAD(&dev->wed_rro.page_cache);
+@@ -2087,11 +2079,20 @@ int mt7996_register_device(struct mt7996_dev *dev)
+ 
+ 	mt7996_dma_rro_start(dev);
+ 
++	mutex_lock(&dev->mt76.mutex);
++	mt7996_mcu_set_eeprom(dev);
++	mt7996_mac_init(dev);
++	mt7996_txbf_init(dev);
++	mt7996_mcu_set_dup_wtbl(dev);
++	mutex_unlock(&dev->mt76.mutex);
++
+ 	ret = mt76_register_device(&dev->mt76, true, mt76_rates,
+ 				   ARRAY_SIZE(mt76_rates));
+ 	if (ret)
+ 		goto stop_hw;
+ 
++	mt7996_init_led_mux(dev);
++
+ 	mt7996_for_each_phy(dev, phy)
+ 		mt7996_thermal_init(phy);
+ 
+@@ -2104,13 +2105,11 @@ int mt7996_register_device(struct mt7996_dev *dev)
+ 		goto unregister;
+ 
+ 	mt7996_set_hw_init_done(dev, true);
+-	ieee80211_queue_work(mt76_hw(dev), &dev->init_work);
+ 
+ 	return 0;
+ 
+ unregister:
+ 	mt7996_set_hw_init_done(dev, false);
+-	cancel_work_sync(&dev->init_work);
+ 	cancel_work_sync(&dev->dump_work);
+ 	cancel_work_sync(&dev->reset_work);
+ 	mt7996_for_each_phy(dev, phy)
+@@ -2128,7 +2127,6 @@ void mt7996_unregister_device(struct mt7996_dev *dev)
+ 	cancel_work_sync(&dev->dump_work);
+ 	cancel_work_sync(&dev->wed_rro.work);
+ 	cancel_work_sync(&dev->reset_work);
+-	cancel_work_sync(&dev->init_work);
+ 	cancel_work_sync(&dev->rc_work);
+ 	mt7996_unregister_phy(mt7996_phy3(dev));
+ 	mt7996_unregister_phy(mt7996_phy2(dev));
+diff --git a/mt7996/mac.c b/mt7996/mac.c
+index 59f008a..185041a 100644
+--- a/mt7996/mac.c
++++ b/mt7996/mac.c
+@@ -2684,6 +2684,7 @@ mt7996_mac_restart(struct mt7996_dev *dev)
+ 		goto out;
+ 
+ 	mt7996_mac_init(dev);
++	mt7996_init_led_mux(dev);
+ 	mt7996_for_each_phy(dev, phy)
+ 		mt7996_init_txpower(phy);
+ 	ret = mt7996_txbf_init(dev);
+diff --git a/mt7996/main.c b/mt7996/main.c
+index 4fe0216..0feba36 100644
+--- a/mt7996/main.c
++++ b/mt7996/main.c
+@@ -111,8 +111,6 @@ static int mt7996_start(struct ieee80211_hw *hw)
+ 	struct mt7996_dev *dev = mt7996_hw_dev(hw);
+ 	int ret;
+ 
+-	flush_work(&dev->init_work);
+-
+ 	clear_bit(MT76_RESTART, &dev->mphy.state);
+ 
+ 	mutex_lock(&dev->mt76.mutex);
+diff --git a/mt7996/mt7996.h b/mt7996/mt7996.h
+index b4376b7..5c6c73d 100644
+--- a/mt7996/mt7996.h
++++ b/mt7996/mt7996.h
+@@ -784,7 +784,6 @@ struct mt7996_dev {
+ 	u8 chainshift[__MT_MAX_BAND];
+ 	u32 hif_idx;
+ 
+-	struct work_struct init_work;
+ 	struct work_struct rc_work;
+ 	struct work_struct dump_work;
+ 	struct work_struct reset_work;
+@@ -1416,6 +1415,7 @@ static inline bool mt7996_has_sta_prof_cntdwn(struct mt7996_dev *dev)
+ }
+ 
+ void mt7996_mac_init(struct mt7996_dev *dev);
++void mt7996_init_led_mux(struct mt7996_dev *dev);
+ void mt7996_mac_apply_max_ppdu(struct mt7996_dev *dev, u8 band,
+ 			       bool reinit);
+ int mt7996_mac_set_max_ppdu(struct mt7996_dev *dev, u8 band, u16 us);

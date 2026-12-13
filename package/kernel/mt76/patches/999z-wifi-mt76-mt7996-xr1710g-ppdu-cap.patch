@@ -216,15 +216,7 @@ reinitialization, and default XR1710G 6 GHz to 650 us.
  	if (ret)
 --- a/mt7996/mac.c
 +++ b/mt7996/mac.c
-@@ -3045,6 +3045,7 @@
- 
- 	dev = container_of(work, struct mt7996_dev, reset_work);
- 	hw = mt76_hw(dev);
-+	flush_work(&dev->init_work);
- 
- restart:
- 
-@@ -3212,6 +3213,8 @@
+@@ -3212,6 +3212,8 @@
  	mt7996_for_each_phy(dev, phy)
  		if (mt7996_mac_reset_channel_restore(phy))
  			bcn_restored |= BIT(phy->mt76->band_idx);
