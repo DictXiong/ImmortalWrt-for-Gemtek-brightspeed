@@ -1,0 +1,43 @@
+From fe97fdb66852b3a0e185a679444d8600c31fb40c Mon Sep 17 00:00:00 2001
+From: Felix Fietkau <nbd@nbd.name>
+Date: Mon, 14 Dec 2026 04:24:18 +0100
+Subject: [PATCH] wifi: mt76: mt7996: fail the probe when the init steps fail
+
+mt7996_register_device() sends the EEPROM buffer, sets up beamforming
+and sets the duplicate WTBL range before mt76_register_device(), but
+ignores the result of mt7996_mcu_set_eeprom(), mt7996_txbf_init() and
+mt7996_mcu_set_dup_wtbl(). A firmware that refuses one of these
+commands leaves a registered wiphy on a device that is not set up.
+
+Fail the probe when one of these steps fails. mt7996_mac_restart()
+already fails the restart on an error of the first two.
+
+Fixes: 497320bfcef5 ("wifi: mt76: mt7996: run the init steps before the wiphy is registered")
+Signed-off-by: Felix Fietkau <nbd@nbd.name>
+Ported to release the local mt76 mutex before the existing error unwind.
+---
+diff --git a/mt7996/init.c b/mt7996/init.c
+index 72579a7..b25d6cc 100644
+--- a/mt7996/init.c
++++ b/mt7996/init.c
+@@ -2080,11 +2080,16 @@ int mt7996_register_device(struct mt7996_dev *dev)
+ 	mt7996_dma_rro_start(dev);
+ 
+ 	mutex_lock(&dev->mt76.mutex);
+-	mt7996_mcu_set_eeprom(dev);
+-	mt7996_mac_init(dev);
+-	mt7996_txbf_init(dev);
+-	mt7996_mcu_set_dup_wtbl(dev);
++	ret = mt7996_mcu_set_eeprom(dev);
++	if (!ret) {
++		mt7996_mac_init(dev);
++		ret = mt7996_txbf_init(dev);
++	}
++	if (!ret)
++		ret = mt7996_mcu_set_dup_wtbl(dev);
+ 	mutex_unlock(&dev->mt76.mutex);
++	if (ret)
++		goto stop_hw;
+ 
+ 	ret = mt76_register_device(&dev->mt76, true, mt76_rates,
+ 				   ARRAY_SIZE(mt76_rates));
