@@ -116,10 +116,10 @@ Signed-off-by: naoki66 <naoki66@qq.com>
  #else
  	return NF_ACCEPT;
  #endif
-@@ -237,59 +253,140 @@ static int nf_ct_br_ipv6_check(const str
- 	return 0;
- }
- 
+@@ -257,63 +273,144 @@
++	return 0;
++}
++
 +static int nf_ct_bridge_inner(struct sk_buff *skb, __be16 *proto, u32 *len,
 +			      struct nf_bridge_frag_data *data)
 +{
@@ -180,9 +180,9 @@ Signed-off-by: naoki66 <naoki66@qq.com>
 +		return VLAN_HLEN;
 +	}
 +	}
-+	return 0;
-+}
-+
+ 	return 0;
+ }
+ 
  static unsigned int nf_ct_bridge_pre(void *priv, struct sk_buff *skb,
  				     const struct nf_hook_state *state)
  {
@@ -201,33 +201,30 @@ Signed-off-by: naoki66 <naoki66@qq.com>
  		return NF_ACCEPT;
  
 -	switch (skb->protocol) {
--	case htons(ETH_P_IP):
--		if (!pskb_may_pull(skb, sizeof(struct iphdr)))
 +	proto = skb->protocol;
 +
 +	if (ct && nf_ct_zone_id(nf_ct_zone(ct), CTINFO2DIR(ctinfo)) !=
 +			NF_CT_DEFAULT_ZONE_ID) {
 +		offset = nf_ct_bridge_inner(skb, &proto, &pppoe_len, NULL);
 +		if (offset < 0)
- 			return NF_ACCEPT;
++			goto invalid;
 +	}
 +
 +	switch (proto) {
-+	case htons(ETH_P_IP):
+ 	case htons(ETH_P_IP):
+-		if (!pskb_may_pull(skb, sizeof(struct iphdr)))
 +		if (!pskb_may_pull(skb, offset + sizeof(struct iphdr)))
-+			goto do_not_track;
+ 			goto invalid;
  
  		len = skb_ip_totlen(skb);
 -		if (pskb_trim_rcsum(skb, len))
--			return NF_ACCEPT;
 +		if (pppoe_len && pppoe_len != len)
-+			goto do_not_track;
++			goto invalid;
 +		if (pskb_trim_rcsum(skb, offset + len))
-+			goto do_not_track;
+ 			return NF_DROP;
  
  		if (nf_ct_br_ip_check(skb))
--			return NF_ACCEPT;
-+			goto do_not_track;
+ 			goto invalid;
  
  		bridge_state.pf = NFPROTO_IPV4;
 -		ret = nf_ct_br_defrag4(skb, &bridge_state);
@@ -235,21 +232,18 @@ Signed-off-by: naoki66 <naoki66@qq.com>
  		break;
  	case htons(ETH_P_IPV6):
 -		if (!pskb_may_pull(skb, sizeof(struct ipv6hdr)))
--			return NF_ACCEPT;
 +		if (!pskb_may_pull(skb, offset + sizeof(struct ipv6hdr)))
-+			goto do_not_track;
+ 			goto invalid;
  
  		len = sizeof(struct ipv6hdr) + skb_ipv6_payload_len(skb);
 -		if (pskb_trim_rcsum(skb, len))
--			return NF_ACCEPT;
 +		if (pppoe_len && pppoe_len != len)
-+			goto do_not_track;
++			goto invalid;
 +		if (pskb_trim_rcsum(skb, offset + len))
-+			goto do_not_track;
+ 			return NF_DROP;
  
  		if (nf_ct_br_ipv6_check(skb))
--			return NF_ACCEPT;
-+			goto do_not_track;
+ 			goto invalid;
  
  		bridge_state.pf = NFPROTO_IPV6;
 -		ret = nf_ct_br_defrag6(skb, &bridge_state);
@@ -264,14 +258,20 @@ Signed-off-by: naoki66 <naoki66@qq.com>
  
 -	if (ret != NF_ACCEPT)
 -		return ret;
+-
+-	return nf_conntrack_in(skb, &bridge_state);
 +	if (ret == NF_ACCEPT)
 +		ret = nf_conntrack_in(skb, &bridge_state);
++	goto do_not_track;
+ 
+ invalid:
+ 	nf_reset_ct(skb);
+-	return NF_ACCEPT;
 +
 +do_not_track:
-+	if (offset && ret == NF_ACCEPT)
++	if (offset > 0 && ret == NF_ACCEPT)
 +		skb_reset_network_header(skb);
- 
--	return nf_conntrack_in(skb, &bridge_state);
++
 +	return ret;
  }
  
