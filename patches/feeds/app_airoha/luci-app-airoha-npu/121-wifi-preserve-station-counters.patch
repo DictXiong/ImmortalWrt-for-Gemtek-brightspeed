@@ -1,0 +1,632 @@
+diff --git a/luci-app-airoha-npu/Makefile b/luci-app-airoha-npu/Makefile
+--- a/luci-app-airoha-npu/Makefile
++++ b/luci-app-airoha-npu/Makefile
+@@ -4,7 +4,7 @@
+ 
+ LUCI_NAME:=luci-app-airoha-npu
+ PKG_VERSION:=2.0.0
+-PKG_RELEASE:=9
++PKG_RELEASE:=11
+ PKG_LICENSE:=Apache-2.0
+ PKG_MAINTAINER:=XR1710G Maintainer
+ TITLE:=LuCI Airoha XR1710G / XG2010G Status
+@@ -41,7 +41,7 @@
+ # XR1710G already gets all three from its config seed, and XG2010G gets the
+ # applet from busybox's per-device CONFIG_DEVMEM override; declaring them here
+ # is what protects any other target this app is built into.
+-LUCI_DEPENDS:=+luci-base +kmod-br-netfilter \
++LUCI_DEPENDS:=+luci-base +ucode-mod-nl80211 +kmod-br-netfilter \
+ 	+@KERNEL_DEVMEM \
+ 	+@BUSYBOX_DEFAULT_DEVMEM \
+ 	+@BUSYBOX_CONFIG_DEVMEM
+@@ -97,9 +97,11 @@
+ 	$(call Npu/install-exec,./root/etc/init.d/npu-jitter,$(1)/etc/init.d/npu-jitter)
+ 
+ 	# Install NPU jitter daemon (executable)
++	$(INSTALL_DIR) $(1)/usr/share/ucode/airoha
++	$(INSTALL_DATA) ./root/usr/share/ucode/airoha/sta_clock.uc $(1)/usr/share/ucode/airoha/
+ 	$(INSTALL_DIR) $(1)/usr/libexec
+ 	$(INSTALL_BIN) ./root/usr/libexec/npu-jitter-daemon $(1)/usr/libexec/
+-	$(INSTALL_DATA) ./root/usr/libexec/airoha-ppe.awk $(1)/usr/libexec/
++	$(INSTALL_DATA) ./root/usr/libexec/airoha-ppe.awk ./root/usr/libexec/airoha-wifi.uc $(1)/usr/libexec/
+ 
+ 	# Install RPC backend scripts (executable) together with the shared helpers,
+ 	# so airoha-common.sh ships inside this package (no cross-package dependency).
+diff --git a/luci-app-airoha-npu/root/usr/share/ucode/airoha/sta_clock.uc b/luci-app-airoha-npu/root/usr/share/ucode/airoha/sta_clock.uc
+new file mode 100644
+--- /dev/null
++++ b/luci-app-airoha-npu/root/usr/share/ucode/airoha/sta_clock.uc
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: Apache-2.0
++'use strict';
++import * as fs from 'fs';
++
++// A wiphy number from nl80211 or a hostapd radio name (e.g. phy0.1).
++// Non-NPU drivers can use the ordinary station dump time.
++return function(phy) {
++	let name = type(phy) == 'int' && phy >= 0 ? 'phy' + phy
++		: match(phy ?? '', /^(phy[0-9]+)(\.[0-9]+)?$/)?.[1];
++	if (!name)
++		return null;
++	let stamp = int(fs.readfile('/sys/kernel/debug/ieee80211/' + name + '/mt76/npu_sta_sample_ms'));
++	if (!(stamp > 0))
++		return null;
++	let t = clock(true);
++	let age = t[0] * 1000 + int(t[1] / 1000000) - stamp;
++	return age >= 0 && age <= 1200 ? stamp : null;
++};
+diff --git a/luci-app-airoha-npu/root/usr/libexec/airoha-wifi.uc b/luci-app-airoha-npu/root/usr/libexec/airoha-wifi.uc
+new file mode 100644
+--- /dev/null
++++ b/luci-app-airoha-npu/root/usr/libexec/airoha-wifi.uc
+@@ -0,0 +1,159 @@
++// SPDX-License-Identifier: Apache-2.0
++// One nl80211 dump per AP. With STA_DUMP_LINK_STATS the kernel returns
++// each station total followed by a separate record for every active link.
++'use strict';
++import * as nl from 'nl80211';
++import * as fs from 'fs';
++
++function band(freq) {
++	return !freq ? null : freq >= 5925 ? 2 : freq >= 4900 ? 1 : 0;
++}
++
++function collect(interfaces, dump, before, seconds, read_clock) {
++	let bands = {}, counters = {};
++	for (let iface in interfaces) {
++		if (iface.iftype != nl.const.NL80211_IFTYPE_AP)
++			continue;
++		let channels = {};
++		for (let link in iface.mlo_links ?? [{ link_id: 0, wiphy_freq: iface.wiphy_freq }]) {
++			let index = band(link.wiphy_freq);
++			if (index == null)
++				continue;
++			channels[link.link_id] = index;
++			bands[index] ??= { band: index, stations: 0, tx_packets: 0, tx_retries: 0, tx_failed: 0,
++				tx_bytes_raw: 0, rx_bytes_raw: 0, tx_mbps: null, rx_mbps: null,
++				signals: 0, rates: 0, estimates: 0,
++				avg_signal: 0, min_signal: 0, avg_phy_rate: 0, avg_exp_throughput: 0 };
++		}
++
++		let rows = dump(iface.dev) ?? [];
++		let tick = length(rows) && read_clock ? read_clock(iface.wiphy) : null;
++		let station, links;
++		function finish() {
++			if (!station)
++				return;
++			let main = station.sta_info;
++			if (!length(links)) {
++				// A single-link station has one unambiguous home. Never
++				// credit an unsplit MLD total to its association link.
++				if (length(channels) > 1 && (station.mld_addr || station.mlo_link_id == null))
++					return;
++				links = [{ link_id: station.mlo_link_id ?? keys(channels)[0], sta_info: main }];
++			}
++			for (let link in links) {
++				let b = bands[channels[link.link_id]], s = link.sta_info;
++				if (!b || !s)
++					continue;
++				let fallback = length(links) == 1 || link.link_id == station.mlo_link_id ? main : {};
++				let rate = s.tx_bitrate ?? fallback.tx_bitrate;
++				let signal = s.signal_avg ?? s.signal ?? fallback.signal_avg ?? fallback.signal;
++				let phy = rate?.bitrate32 ?? rate?.bitrate;
++				let expected = s.expected_throughput ?? fallback.expected_throughput;
++				b.stations++;
++				b.tx_packets += s.tx_packets ?? 0;
++				b.tx_retries += s.tx_retries ?? 0;
++				b.tx_failed += s.tx_failed ?? 0;
++				if (phy > 0) {
++					b.rates++;
++					b.avg_phy_rate += phy / 10.0;
++				}
++				if (expected > 0) {
++					b.estimates++;
++					b.avg_exp_throughput += expected / 1000.0;
++				}
++				if (signal != null && signal < 0) {
++					b.signals++;
++					b.avg_signal += signal;
++					if (signal < b.min_signal)
++						b.min_signal = signal;
++				}
++
++				let tx = s.tx_bytes64 ?? s.tx_bytes, rx = s.rx_bytes64 ?? s.rx_bytes;
++				if (type(tx) != 'int' || type(rx) != 'int')
++					continue;
++				b.tx_bytes_raw += tx;
++				b.rx_bytes_raw += rx;
++				let key = iface.dev + '/' + station.mac + '/' + (main.assoc_at_boottime ?? 0) + '/' + link.link_id;
++				let old = before?.[key];
++				counters[key] = [tx, rx, tick];
++				let elapsed = tick != null && old?.[2] != null ? (tick - old[2]) / 1000.0 : seconds;
++				if (seconds > 0 && old && elapsed > 0 && elapsed <= 30 &&
++				    tx >= old[0] && rx >= old[1]) {
++					b.tx_mbps ??= 0;
++					b.rx_mbps ??= 0;
++					b.tx_mbps += (tx - old[0]) / elapsed / 125000;
++					b.rx_mbps += (rx - old[1]) / elapsed / 125000;
++				}
++			}
++		}
++		for (let row in rows) {
++			if (row.sta_info) {
++				finish();
++				station = row;
++				links = [];
++			}
++			if (station && row.mac == station.mac)
++				for (let link in row.mlo_links ?? [])
++					push(links, link);
++		}
++		finish();
++	}
++	let counts = [];
++	for (let i = 0; i < 3; i++) {
++		let b = bands[i];
++		push(counts, { band: i, count: b?.stations ?? 0,
++			tx_packets: b?.tx_packets ?? 0, tx_retries: b?.tx_retries ?? 0 });
++		if (!b)
++			continue;
++		let tries = b.tx_retries + b.tx_packets;
++		b.avg_signal = int(b.avg_signal / (b.signals || 1));
++		b.avg_phy_rate /= b.rates || 1;
++		b.avg_exp_throughput /= b.estimates || 1;
++		delete b.signals;
++		delete b.rates;
++		delete b.estimates;
++		b.airtime_efficiency = b.avg_phy_rate ? int(100 * b.avg_exp_throughput / b.avg_phy_rate) : 0;
++		b.retry_pct = tries ? int(100 * b.tx_retries / tries) : 0;
++	}
++	return { bands: values(bands), counters, counts };
++}
++
++let only_counts = ARGV[0] == 'counts';
++let read_clock = only_counts ? null : require('airoha.sta_clock');
++let cache = only_counts ? null : fs.open('/var/run/airoha-wifi.json', 'a+', 0600);
++let prev;
++if (cache?.lock('xn')) {
++	cache.seek(0);
++	try { prev = json(cache.read(262144)); } catch (e) {}
++}
++else {
++	cache?.close();
++	cache = null;
++}
++let clock_ms = clock(true);
++let now = clock_ms[0] * 1000 + int(clock_ms[1] / 1000000);
++let dt = now - (prev?.time ?? 0);
++// Concurrent dashboards share a short sample window. Never advance the
++// baseline on a second request in that window.
++if (prev?.snapshot && dt >= 0 && dt < 500) {
++	cache.close();
++	print(sprintf('%J', prev.snapshot));
++	exit(0);
++}
++let interfaces = nl.request(nl.const.NL80211_CMD_GET_INTERFACE, nl.const.NLM_F_DUMP, {});
++let result = collect(interfaces ?? [], dev => nl.request(nl.const.NL80211_CMD_GET_STATION,
++	nl.const.NLM_F_DUMP, { dev, sta_dump_link_stats: true }), prev?.counters, dt >= 500 && dt <= 30000 ? dt / 1000.0 : 0,
++	read_clock);
++
++let snapshot = {
++	available: interfaces != null, has_wifi: length(fs.glob('/sys/class/ieee80211/phy*')) > 0,
++	bands: result.bands, station_counts: result.counts
++};
++if (cache) {
++	if (interfaces) {
++		cache.truncate(0);
++		cache.write(sprintf('%J', { time: now, counters: result.counters, snapshot }));
++	}
++	cache.close();
++}
++print(sprintf('%J', only_counts ? result.counts : snapshot));
+diff --git a/luci-app-airoha-npu/root/usr/libexec/rpcd/airoha-common.sh b/luci-app-airoha-npu/root/usr/libexec/rpcd/airoha-common.sh
+--- a/luci-app-airoha-npu/root/usr/libexec/rpcd/airoha-common.sh
++++ b/luci-app-airoha-npu/root/usr/libexec/rpcd/airoha-common.sh
+@@ -748,109 +748,6 @@
+ # Per-band wireless health shared by the unified NPU page. XR1710G exposes
+ # three MT7996 bands; XG2010G has no radio and returns has_wifi=false.
+ airoha_wifi_stats_json() {
+-	local all_ifaces iface band_idx freq d
+-	local dump0="" dump1="" dump2="" ifaces0="" ifaces1="" ifaces2=""
+-
+-	if ! command -v iw >/dev/null 2>&1; then
+-		printf '{"available":false,"has_wifi":%s,"bands":[]}' "$(airoha_has_wifi)"
+-		return
+-	fi
+-
+-	all_ifaces=$(iw dev 2>/dev/null | awk '/Interface/{iface=$2} /type AP/{print iface}')
+-	[ -n "$all_ifaces" ] || {
+-		printf '{"available":true,"has_wifi":%s,"bands":[]}' "$(airoha_has_wifi)"
+-		return
+-	}
+-
+-	for iface in $all_ifaces; do
+-		band_idx=$(printf '%s' "$iface" | sed -n 's/^[^.]*\.\([0-9][0-9]*\)-.*/\1/p')
+-		if [ -z "$band_idx" ]; then
+-			freq=$(iw dev "$iface" info 2>/dev/null | grep 'channel' | \
+-				grep -oE '[0-9]+' | awk '$0+0 > 1000 { print $0+0; exit }')
+-			case "$freq" in ''|*[!0-9]*) continue ;; esac
+-			if [ "$freq" -ge 5925 ]; then band_idx=2
+-			elif [ "$freq" -ge 5000 ]; then band_idx=1
+-			else band_idx=0
+-			fi
+-		fi
+-
+-		case "$band_idx" in
+-			0) ifaces0="${ifaces0} ${iface}" ;;
+-			1) ifaces1="${ifaces1} ${iface}" ;;
+-			2) ifaces2="${ifaces2} ${iface}" ;;
+-			*) continue ;;
+-		esac
+-
+-		d=$(iw dev "$iface" station dump 2>/dev/null)
+-		[ -n "$d" ] || continue
+-		case "$band_idx" in
+-			0) dump0="${dump0}
+-${d}" ;;
+-			1) dump1="${dump1}
+-${d}" ;;
+-			2) dump2="${dump2}
+-${d}" ;;
+-		esac
+-	done
+-
+-	local now sta_tx0 sta_tx1 sta_tx2 tx_values tx0_mbps tx1_mbps tx2_mbps
+-	now=$(date +%s 2>/dev/null || awk '{printf "%d",$1}' /proc/uptime)
+-	sta_tx0=$(printf '%s\n' "$dump0" | awk '/tx bytes:/{t+=$NF} END{printf "%d",t+0}')
+-	sta_tx1=$(printf '%s\n' "$dump1" | awk '/tx bytes:/{t+=$NF} END{printf "%d",t+0}')
+-	sta_tx2=$(printf '%s\n' "$dump2" | awk '/tx bytes:/{t+=$NF} END{printf "%d",t+0}')
+-	tx_values=$(awk -v now="$now" -v c0="$sta_tx0" -v c1="$sta_tx1" -v c2="$sta_tx2" '
+-		BEGIN {
+-			pf = "/tmp/npu-wifi-bytes.prev"; tx0="0.0"; tx1="0.0"; tx2="0.0"
+-			if ((getline line < pf) > 0) {
+-				split(line, a); dt = now - (a[1]+0)
+-				if (a[1]+0 > 0 && dt > 0) {
+-					d0=c0-a[2]; if (d0<0) d0=0
+-					d1=c1-a[3]; if (d1<0) d1=0
+-					d2=c2-a[4]; if (d2<0) d2=0
+-					tx0=sprintf("%.1f",d0/dt/125000)
+-					tx1=sprintf("%.1f",d1/dt/125000)
+-					tx2=sprintf("%.1f",d2/dt/125000)
+-				}
+-			}
+-			printf "%s %s %s", tx0, tx1, tx2
+-		}' /dev/null)
+-	printf '%s %s %s %s\n' "$now" "$sta_tx0" "$sta_tx1" "$sta_tx2" > /tmp/npu-wifi-bytes.prev
+-	tx0_mbps=$(printf '%s\n' "$tx_values" | awk '{print $1}')
+-	tx1_mbps=$(printf '%s\n' "$tx_values" | awk '{print $2}')
+-	tx2_mbps=$(printf '%s\n' "$tx_values" | awk '{print $3}')
+-
+-	local bands_json="" dump tx_mbps stats sta_tx_raw
+-	for band_idx in 0 1 2; do
+-		case "$band_idx" in
+-			0) [ -n "$ifaces0" ] || continue; dump="$dump0"; tx_mbps="$tx0_mbps"; sta_tx_raw="$sta_tx0" ;;
+-			1) [ -n "$ifaces1" ] || continue; dump="$dump1"; tx_mbps="$tx1_mbps"; sta_tx_raw="$sta_tx1" ;;
+-			2) [ -n "$ifaces2" ] || continue; dump="$dump2"; tx_mbps="$tx2_mbps"; sta_tx_raw="$sta_tx2" ;;
+-		esac
+-
+-		stats=$(printf '%s\n' "$dump" | awk '
+-			BEGIN { stations=0; tx_pkts=0; tx_retries=0; tx_failed=0; sum_phy=0; sum_exp=0; phy_n=0; exp_n=0; sum_sig=0; sig_n=0; min_sig=0 }
+-			/^Station / { stations++ }
+-			/tx packets:/ { tx_pkts += $3+0 }
+-			/tx retries:/ { tx_retries += $3+0 }
+-			/tx failed:/ { tx_failed += $3+0 }
+-			/tx bitrate:/ { sum_phy += $3+0; phy_n++ }
+-			/expected throughput:/ { v=$3+0; if (v>0) { sum_exp+=v; exp_n++ } }
+-			/signal avg:/ {
+-				for (i=1; i<=NF; i++) if ($i ~ /^-[0-9]+$/) {
+-					sig=$i+0; sum_sig+=sig; sig_n++; if (sig_n==1 || sig<min_sig) min_sig=sig; break
+-				}
+-			}
+-			END {
+-				avg_phy=phy_n ? sum_phy/phy_n : 0; avg_exp=exp_n ? sum_exp/exp_n : 0
+-				eff=avg_phy>0 ? int(avg_exp/avg_phy*100) : 0
+-				retry=(tx_pkts+tx_retries)>0 ? int(tx_retries/(tx_pkts+tx_retries)*100) : 0
+-				avg_sig=sig_n ? int(sum_sig/sig_n) : 0
+-				printf "%d %d %d %d %.1f %.1f %d %d %d %d", stations, tx_pkts, tx_retries, tx_failed, avg_phy, avg_exp, eff, retry, avg_sig, min_sig
+-			}')
+-		set -- $stats
+-		[ -n "$bands_json" ] && bands_json="${bands_json},"
+-		bands_json="${bands_json}{\"band\":${band_idx},\"stations\":${1:-0},\"tx_packets\":${2:-0},\"tx_retries\":${3:-0},\"tx_failed\":${4:-0},\"avg_phy_rate\":${5:-0},\"avg_exp_throughput\":${6:-0},\"airtime_efficiency\":${7:-0},\"retry_pct\":${8:-0},\"avg_signal\":${9:-0},\"min_signal\":${10:-0},\"tx_mbps\":${tx_mbps:-0},\"tx_bytes_raw\":${sta_tx_raw:-0}}"
+-	done
+-
+-	printf '{"available":true,"has_wifi":%s,"bands":[%s]}' "$(airoha_has_wifi)" "$bands_json"
+-}
++	ucode /usr/libexec/airoha-wifi.uc 2>/dev/null ||
++		printf '{"available":false,"has_wifi":%s,"bands":[],"station_counts":[]}' "$(airoha_has_wifi)"
++}
+diff --git a/luci-app-airoha-npu/root/usr/libexec/rpcd/luci.airoha_npu b/luci-app-airoha-npu/root/usr/libexec/rpcd/luci.airoha_npu
+--- a/luci-app-airoha-npu/root/usr/libexec/rpcd/luci.airoha_npu
++++ b/luci-app-airoha-npu/root/usr/libexec/rpcd/luci.airoha_npu
+@@ -145,6 +145,14 @@
+ get_status() {
+ 	# === NPU Status ===
+ 	local npu_ver=$(airoha_npu_version)
++	local ppe_stats=unknown key value
++	if [ -r /sys/kernel/debug/airoha_npu/info ]; then
++		while read -r key value; do
++			[ "$key" = ppe_stats: ] || continue
++			case "$value" in mapped|unsupported) ppe_stats="$value";; esac
++			break
++		done < /sys/kernel/debug/airoha_npu/info
++	fi
+ 
+ 	local npu_loaded="false"
+ 	local npu_device=""
+@@ -344,8 +352,8 @@
+ 	# Strings read back from sysfs / /proc / the device tree are escaped: they
+ 	# are kernel-owned today, but a value carrying a quote or a brace would
+ 	# otherwise be spliced into the object verbatim.
+-	printf '{"npu_version":"%s","npu_loaded":%s,"npu_device":"%s","npu_clock":%d,"npu_cores":%d,"offload_bound":%d,"offload_total":%d,"memory_regions":%s,"cpu_cur_freq":%d,"cpu_hw_freq":%d,"cpu_governor":"%s","cpu_avail_governors":"%s","cpu_min_freq":%d,"cpu_max_freq":%d,"cpu_avail_freqs":"%s","cpu_cpufreq_available":%d,"cpu_cpufreq_reason":"%s","cpu_count":%d,"cpu_ticks":%s,"cpu_arch":"%s","cpu_temp":"%s","soc_compat":"%s","has_pon":%d}' \
+-		"$(_json_escape "${npu_ver:-Unknown}")" "$npu_loaded" "$(_json_escape "${npu_device:-}")" "${npu_clock:-0}" "${npu_cores:-0}" "${offload_bound:-0}" "${offload_total:-0}" "$regions" \
++	printf '{"ppe_stats":"%s","npu_version":"%s","npu_loaded":%s,"npu_device":"%s","npu_clock":%d,"npu_cores":%d,"offload_bound":%d,"offload_total":%d,"memory_regions":%s,"cpu_cur_freq":%d,"cpu_hw_freq":%d,"cpu_governor":"%s","cpu_avail_governors":"%s","cpu_min_freq":%d,"cpu_max_freq":%d,"cpu_avail_freqs":"%s","cpu_cpufreq_available":%d,"cpu_cpufreq_reason":"%s","cpu_count":%d,"cpu_ticks":%s,"cpu_arch":"%s","cpu_temp":"%s","soc_compat":"%s","has_pon":%d}' \
++		"$ppe_stats" "$(_json_escape "${npu_ver:-Unknown}")" "$npu_loaded" "$(_json_escape "${npu_device:-}")" "${npu_clock:-0}" "${npu_cores:-0}" "${offload_bound:-0}" "${offload_total:-0}" "$regions" \
+ 		"${cpu_cur_freq:-0}" "${cpu_hw_freq:-0}" "$(_json_escape "${cpu_governor:-unknown}")" "$(_json_escape "${cpu_avail_governors:-}")" "${cpu_min_freq:-0}" "${cpu_max_freq:-0}" "${cpu_avail_freqs:-}" "${cpu_cpufreq_available:-0}" "${cpu_cpufreq_reason:-no_cpufreq}" "${cpu_count:-0}" "$cpu_ticks" \
+ 		"$(_json_escape "${cpu_arch:-}")" "${cpu_temp:-N/A}" "$(_json_escape "${soc_compat:-}")" "${has_pon:-0}"
+ }
+@@ -449,57 +457,17 @@
+ 	local token_file="/sys/kernel/debug/ieee80211/phy0/mt76/token_info"
+ 	local has_wifi; has_wifi=$(airoha_has_wifi)
+ 
+-	# Gather per-band WiFi station stats (count, retries, failures)
+-	local sta_json="" band
+-	# `iw dev` used to run inside the band loop - three execs, ~2 cs each on
+-	# the WiFi board - purely to map a band onto its interfaces. It is captured
+-	# once here and scanned with shell builtins, so a band that owns no
+-	# interface costs no exec at all instead of a guaranteed one.
+-	local iw_dev="" ifaces="" ifaces0="" ifaces1="" ifaces2="" stats="" w prev
+-	iw_dev=$(iw dev 2>/dev/null)
+-	# One pass for all three bands. The capture names an interface as
+-	# "Interface <name>", which is what the old per-band awk matched
+-	# (/Interface phy0.N-/ { print $2 }); matching only the word right after
+-	# the keyword keeps a stray SSID from being mistaken for one.
+-	for w in $iw_dev; do
+-		if [ "$prev" = Interface ]; then
+-			case "$w" in
+-				phy0.0-*) ifaces0="$ifaces0 $w" ;;
+-				phy0.1-*) ifaces1="$ifaces1 $w" ;;
+-				phy0.2-*) ifaces2="$ifaces2 $w" ;;
+-			esac
+-		fi
+-		prev="$w"
+-	done
+-	for band in 0 1 2; do
+-		case "$band" in
+-			0) ifaces="$ifaces0" ;;
+-			1) ifaces="$ifaces1" ;;
+-			2) ifaces="$ifaces2" ;;
+-		esac
+-		stats=""
+-		# No interfaces: no station dump, and the awk below is skipped too.
+-		# Its empty-output case is identical to running it on an empty pipe,
+-		# which is what the loop used to do, so the emitted zeros match.
+-		if [ -n "$ifaces" ]; then
+-			stats=$(
+-				for iface in $ifaces; do
+-					iw dev "$iface" station dump 2>/dev/null
+-				done | awk '
+-			BEGIN { n=0; tp=0; tr=0 }
+-			/^Station/ { n++ }
+-			/tx packets:/ { tp += $3 }
+-			/tx retries:/ { tr += $3 }
+-			END { printf "%d %d %d", n, tp, tr }'
+-			)
+-		fi
+-		set -- $stats
+-		[ -n "$sta_json" ] && sta_json="${sta_json},"
+-		sta_json="${sta_json}{\"band\":${band},\"count\":${1:-0},\"tx_packets\":${2:-0},\"tx_retries\":${3:-0}}"
+-	done
++	# getDashboard already collected link stats. Do not dump every station twice.
++	local sta_json
++	if [ -n "$1" ]; then
++		sta_json=$(jsonfilter -s "$1" -e '@.station_counts' 2>/dev/null)
++	else
++		sta_json=$(ucode /usr/libexec/airoha-wifi.uc counts 2>/dev/null)
++	fi
++	[ -n "$sta_json" ] || sta_json='[]'
+ 
+ 	if [ ! -f "$token_file" ]; then
+-		printf '{"token_count":0,"token_size":0,"npu_active":false,"tx_queues":[],"station_counts":[%s],"has_wifi":%s}' "$sta_json" "$has_wifi"
++		printf '{"token_count":0,"token_size":0,"npu_active":false,"tx_queues":[],"station_counts":%s,"has_wifi":%s}' "$sta_json" "$has_wifi"
+ 		return
+ 	fi
+ 
+@@ -534,9 +502,9 @@
+ 				tq_band[i], tq_type[i], tq_v[i,0], tq_v[i,1], tq_v[i,2], tq_v[i,3]
+ 		}
+ 
+-		printf "],\"station_counts\":[%s],\"has_wifi\":%s}", stations, hw
++		printf "],\"station_counts\":%s,\"has_wifi\":%s}", stations, hw
+ 	}
+-	' "$token_file" 2>/dev/null || printf '{"token_count":0,"token_size":0,"npu_active":false,"tx_queues":[],"station_counts":[%s],"has_wifi":%s}' "$sta_json" "$has_wifi"
++	' "$token_file" 2>/dev/null || printf '{"token_count":0,"token_size":0,"npu_active":false,"tx_queues":[],"station_counts":%s,"has_wifi":%s}' "$sta_json" "$has_wifi"
+ }
+ 
+ # ---------------------------------------------------------------------------
+@@ -1220,8 +1188,10 @@
+ 		else
+ 			{ get_ppe_entries >"$dir/ppe" 2>/dev/null; } &
+ 		fi
+-		{ get_token_info >"$dir/token" 2>/dev/null; } &
+-		{ airoha_wifi_stats_json >"$dir/wifi" 2>/dev/null; } &
++		{
++			airoha_wifi_stats_json >"$dir/wifi"
++			get_token_info "$(cat "$dir/wifi")" >"$dir/token"
++		} 2>/dev/null &
+ 		{ get_frame_engine >"$dir/frame_engine" 2>/dev/null; } &
+ 		{ get_flow_offload >"$dir/flow_offload" 2>/dev/null; } &
+ 		{ get_apmode_offload >"$dir/apmode_offload" 2>/dev/null; } &
+@@ -1288,10 +1258,10 @@
+ 		ppe=$(get_ppe_entries)
+ 		[ -n "$ppe" ] || ppe='{}'
+ 	fi
+-	token=$(get_token_info)
+-	[ -n "$token" ] || token='{}'
+ 	wifi=$(airoha_wifi_stats_json)
+ 	[ -n "$wifi" ] || wifi='{}'
++	token=$(get_token_info "$wifi")
++	[ -n "$token" ] || token='{}'
+ 	frame_engine=$(get_frame_engine)
+ 	[ -n "$frame_engine" ] || frame_engine='{}'
+ 	flow_offload=$(get_flow_offload)
+diff --git a/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js b/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js
+--- a/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js
++++ b/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js
+@@ -1227,24 +1227,31 @@
+ 		var info = aui.BANDS[bd.band];
+ 		var accent = info ? 'var(' + info.varName + ')' : 'var(--ds-border-strong)';
+ 		var name = info ? info.full : _('Frequency band') + ' ' + bd.band;
+-		var txPackets = Number(bd.tx_packets) || 0;
+-		var txRetries = Number(bd.tx_retries) || 0;
+-		var retry = txPackets + txRetries > 0 ? txRetries / (txPackets + txRetries) * 100 : (Number(bd.retry_pct) || 0);
+-		var retryColor = retry > 20 ? 'var(--ds-error)' : retry > 5 ? 'var(--ds-warn)' : 'var(--ds-ok)';
+-		var health = (bd.stations || 0) === 0 ? { text: _('No clients'), kind: '' } :
+-			retry > 50 ? { text: _('Poor'), kind: 'error' } :
+-				retry > 20 ? { text: _('Fair'), kind: 'warn' } : { text: _('Good'), kind: 'ok' };
+ 		var txQueue = getTxQueue(ti, bd.band);
+ 		var queueType = txQueue && txQueue.type ? String(txQueue.type).toUpperCase() :
+ 			(isEnabled(st && st.npu_loaded) ? 'NPU' : 'DMA');
+-		var signal = (bd.stations || 0) > 0 ? (bd.avg_signal || 0) + ' / ' + (bd.min_signal || 0) : 'N/A';
+-		var airtime = Number(bd.airtime_efficiency) || 0;
++		var txPackets = Number(bd.tx_packets) || 0;
++		var txRetries = Number(bd.tx_retries) || 0;
++		// With NPU offload the WM reports per-link bytes, not complete
++		// packet/retry counts. A few software packets cannot grade the link.
++		var attempts = txPackets + txRetries;
++		var retry = queueType !== 'NPU' && attempts > 0 && bd.tx_retries != null
++			? txRetries / attempts * 100 : null;
++		var retryColor = retry > 20 ? 'var(--ds-error)' : retry > 5 ? 'var(--ds-warn)' : 'var(--ds-ok)';
++		var health = (bd.stations || 0) === 0 ? { text: _('No clients'), kind: '' } :
++			retry == null ? { text: _('Unknown'), kind: '' } :
++			retry > 50 ? { text: _('Poor'), kind: 'error' } :
++				retry > 20 ? { text: _('Fair'), kind: 'warn' } : { text: _('Good'), kind: 'ok' };
++		var signal = bd.avg_signal < 0 && bd.min_signal < 0 ? bd.avg_signal + ' / ' + bd.min_signal : '—';
++		var phy = bd.avg_phy_rate > 0 ? aui.fmtMbps(bd.avg_phy_rate) : '—';
++		var expected = bd.avg_exp_throughput > 0 ? aui.fmtMbps(bd.avg_exp_throughput) : '—';
++		var airtime = bd.avg_phy_rate > 0 && bd.avg_exp_throughput > 0 ? bd.airtime_efficiency : null;
+ 		return aui.card({
+ 			name: name,
+ 			tag: 'P7 / ' + queueType,
+ 			accent: accent,
+ 			body: [
+-				aui.bar({
++				airtime == null ? aui.row(_('Airtime'), '—') : aui.bar({
+ 					pct: airtime,
+ 					accent: accent,
+ 					title: _('Airtime'),
+@@ -1252,12 +1259,15 @@
+ 				}),
+ 				aui.row(_('Status'), aui.pill(health.text, health.kind)),
+ 				aui.row(_('Clients'), String(bd.stations || 0)),
+-				aui.row(_('Retry'), E('span', { 'style': 'color:' + retryColor }, retry.toFixed(1) + '%')),
+-				aui.row(_('PHY / Expected'), aui.fmtMbps(bd.avg_phy_rate) + ' / ' + aui.fmtMbps(bd.avg_exp_throughput)),
+-				aui.row(_('Failed'), String(bd.tx_failed || 0)),
++				aui.row(_('Retry'), retry == null ? '—' :
++					E('span', { 'style': 'color:' + retryColor }, retry.toFixed(1) + '%')),
++				aui.row(_('PHY / Expected'), phy + ' / ' + expected),
++				aui.row(_('Failed'), retry != null && bd.tx_failed != null ? String(bd.tx_failed) : '—'),
+ 				aui.row(_('Signal'), signal),
+-				aui.row(_('TX'), aui.fmtMbps(bd.tx_mbps) + ' Mbps'),
+-				aui.row('BND / UNB', (bandBnd[bd.band] || 0) + ' / ' + (bandUnb[bd.band] || 0))
++				aui.row(_('TX / RX'), bd.tx_mbps == null ? '—' :
++					aui.fmtMbps(bd.tx_mbps) + ' / ' + (bd.rx_mbps == null ? '—' : aui.fmtMbps(bd.rx_mbps)) + ' Mbps'),
++				aui.row('BND / UNB', bandBnd[bd.band] != null && bandUnb[bd.band] != null
++					? bandBnd[bd.band] + ' / ' + bandUnb[bd.band] : '—')
+ 			]
+ 		});
+ 	});
+@@ -1644,6 +1654,7 @@
+ var PPE_SHOWN_MAX = 50;
+ var ppeStateFilter = '', ppeTypeFilter = '', ppePage = 0;
+ var ppeCurrentEntries = [], ppeCurrentMeta = {};
++var ppeFlowCounters = true;
+ 
+ function filteredPpeEntries(entries) {
+ 	return (entries || []).filter(function(e) {
+@@ -1669,7 +1680,7 @@
+ function ppeRows(entries) {
+ 	entries = filteredPpeEntries(entries);
+ 	if (!entries || !entries.length)
+-		return [ E('tr', {}, [ E('td', { 'colspan': '9' }, aui.empty(ppeCurrentMeta.available === false ? _('PPE table unavailable') : _('No matching flows'))) ]) ];
++		return [ E('tr', {}, [ E('td', { 'colspan': ppeFlowCounters ? '9' : '7' }, aui.empty(ppeCurrentMeta.available === false ? _('PPE table unavailable') : _('No matching flows'))) ]) ];
+ 	return entries.slice(ppePage * PPE_SHOWN_MAX, (ppePage + 1) * PPE_SHOWN_MAX).map(function(e) {
+ 		var eth = e.eth || '';
+ 		if (eth === '00:00:00:00:00:00->00:00:00:00:00:00') eth = '-';
+@@ -1682,8 +1693,8 @@
+ 			E('td', { 'data-label': _('Original Flow'), 'style': 'color:var(--ai-npu)' }, e.orig || '-'),
+ 			E('td', { 'data-label': _('New Flow') }, e.new_flow || '-'),
+ 			E('td', { 'data-label': _('Ethernet') }, eth),
+-			E('td', { 'data-label': _('Packets'), 'class': 'ai-num' }, e.packets === null || e.packets === undefined ? 'N/A' : String(e.packets)),
+-			E('td', { 'data-label': _('Bytes'), 'class': 'ai-num' }, e.bytes === null || e.bytes === undefined ? 'N/A' : String(e.bytes))
++			ppeFlowCounters ? E('td', { 'data-label': _('Packets'), 'class': 'ai-num' }, e.packets === null || e.packets === undefined ? 'N/A' : String(e.packets)) : null,
++			ppeFlowCounters ? E('td', { 'data-label': _('Bytes'), 'class': 'ai-num' }, e.bytes === null || e.bytes === undefined ? 'N/A' : String(e.bytes)) : null
+ 		]);
+ 	});
+ }
+@@ -1723,8 +1734,8 @@
+ 					E('th', { 'scope': 'col' }, _('Index')), E('th', { 'scope': 'col' }, _('State')),
+ 					E('th', { 'scope': 'col' }, _('Type')), E('th', { 'scope': 'col' }, 'VLAN'),
+ 					E('th', { 'scope': 'col' }, _('Original Flow')), E('th', { 'scope': 'col' }, _('New Flow')),
+-					E('th', { 'scope': 'col' }, _('Ethernet')), E('th', { 'scope': 'col' }, _('Packets')),
+-					E('th', { 'scope': 'col' }, _('Bytes'))
++					E('th', { 'scope': 'col' }, _('Ethernet')), E('th', { 'scope': 'col', 'class': 'ppe-counter' }, _('Packets')),
++					E('th', { 'scope': 'col', 'class': 'ppe-counter' }, _('Bytes'))
+ 				])
+ 			]),
+ 			E('tbody', {}, ppeRows(entries))
+@@ -1863,7 +1874,11 @@
+ 			aui.section({
+ 				title: _('PPE Flow Offload Entries'),
+ 				count: ppeCountText(entries), countId: 'ppe-count',
+-				body: renderPpeTable(entries)
++				body: E('div', {}, [
++					E('p', { 'class': 'ai-hint', 'id': 'ppe-counters-note', 'style': 'display:none' },
++						_('This NPU firmware does not report per-flow packet and byte counts.')),
++					renderPpeTable(entries)
++				])
+ 			})
+ 		]);
+ 
+@@ -1895,6 +1910,12 @@
+ 			// keeping the last real snapshot.
+ 			if (deferPpe !== true && requestSequence > latestPpeRequest) {
+ 				latestPpeRequest = requestSequence;
++				ppeFlowCounters = st.ppe_stats !== 'unsupported';
++				var note = document.getElementById('ppe-counters-note');
++				if (note) note.style.display = ppeFlowCounters ? 'none' : '';
++				document.querySelectorAll('#ppe-entries-table .ppe-counter').forEach(function(th) {
++					th.style.display = ppeFlowCounters ? '' : 'none';
++				});
+ 				latestPpeEntries = Array.isArray(ppe.entries) ? ppe.entries : [];
+ 				if (typeof ppe.ppe1 !== 'undefined' || typeof ppe.zero_l2 !== 'undefined') latestPpeSplit = ppe;
+ 				updatePpeTable(latestPpeEntries, ppe);
+diff --git a/luci-app-airoha-npu/po/zh_Hans/luci-app-airoha-npu.po b/luci-app-airoha-npu/po/zh_Hans/luci-app-airoha-npu.po
+--- a/luci-app-airoha-npu/po/zh_Hans/luci-app-airoha-npu.po
++++ b/luci-app-airoha-npu/po/zh_Hans/luci-app-airoha-npu.po
+@@ -882,3 +882,11 @@
+ 
+ msgid "CPU Usage History"
+ msgstr "CPU 占用率历史"
++
++#: htdocs/luci-static/resources/view/airoha_npu/status.js
++msgid "TX / RX"
++msgstr "发送 / 接收"
++
++#: htdocs/luci-static/resources/view/airoha_npu/status.js
++msgid "This NPU firmware does not report per-flow packet and byte counts."
++msgstr "当前 NPU 固件不提供单条流的包数和字节数。"
+diff --git a/luci-app-airoha-npu/po/templates/luci-app-airoha-npu.pot b/luci-app-airoha-npu/po/templates/luci-app-airoha-npu.pot
+--- a/luci-app-airoha-npu/po/templates/luci-app-airoha-npu.pot
++++ b/luci-app-airoha-npu/po/templates/luci-app-airoha-npu.pot
+@@ -881,3 +881,11 @@
+ 
+ msgid "CPU Usage History"
+ msgstr ""
++
++#: htdocs/luci-static/resources/view/airoha_npu/status.js
++msgid "TX / RX"
++msgstr ""
++
++#: htdocs/luci-static/resources/view/airoha_npu/status.js
++msgid "This NPU firmware does not report per-flow packet and byte counts."
++msgstr ""
