@@ -411,6 +411,10 @@ def check_unprovisioned(rootfs, source_root, role=None):
     # image must not carry site-specific interfaces under any chosen name.
     require(not preset_sections(rootfs / 'etc/config/network'),
             'virgin rootfs contains preset network sections')
+    # acme-common treats a cert section without an enabled option as enabled.
+    for section in preset_sections(rootfs / 'etc/config/acme'):
+        if section['type'] == 'cert':
+            require(section['options'].get('enabled') == '0', 'virgin rootfs enables ACME issuance')
     for section in preset_sections(rootfs / 'etc/config/wireless'):
         require(section['type'] in ('wifi-iface', 'wifi-device'), 'invalid preset wireless section type')
         options = section['options']

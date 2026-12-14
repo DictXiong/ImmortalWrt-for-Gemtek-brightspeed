@@ -272,6 +272,15 @@ class RootfsChecks(unittest.TestCase):
         path.write_text("config interface 'site_management'\n option ipaddr '192.0.2.1'\n")
         with self.assertRaisesRegex(check.RootfsError, 'preset network'): check.check_rootfs(self.root)
 
+    def test_acme_examples_must_be_explicitly_disabled(self):
+        path = self.root / 'etc/config/acme'
+        path.write_text("config acme\nconfig cert 'example'\n option enabled '0'\n")
+        self.assertTrue(check.check_rootfs(self.root)['passed'])
+        for enabled in (" option enabled '1'\n", ''):
+            path.write_text("config cert 'example'\n" + enabled)
+            with self.assertRaisesRegex(check.RootfsError, 'enables ACME issuance'):
+                check.check_rootfs(self.root)
+
     def test_wireless_identity_and_credentials_rejected_for_any_name(self):
         path = self.root / 'etc/config/wireless'
         path.write_text("config wifi-device 'radio0'\n option disabled '1'\n")
@@ -431,7 +440,7 @@ class RootfsChecks(unittest.TestCase):
         manifest.write_text(''.join(name + ' - fixture-version\n' for name in sorted(policy.REQUIRED)))
         self.assertTrue(check.check_rootfs(self.root, manifest=manifest)['passed'])
         base = manifest.read_text()
-        for forbidden in (sorted(policy.FORBIDDEN)[0], 'cpufreq'):
+        for forbidden in (sorted(policy.FORBIDDEN)[0], 'cpufreq', 'acme-acmesh'):
             manifest.write_text(base + forbidden + ' - fixture-version\n')
             with self.assertRaisesRegex(check.RootfsError, 'actual package policy mismatch'):
                 check.check_rootfs(self.root, manifest=manifest)

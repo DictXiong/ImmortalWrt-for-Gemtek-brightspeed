@@ -19,6 +19,7 @@
 - 集成 [**wrtmesh**](https://github.com/DictXiong/wrtmesh)，支持有线回程下的多 AP 漫游。启用后可在仪表盘查看 Mesh 拓扑和各节点的无线客户端。
 - **Full Gateway 默认内置 [WISP 无线上联](docs/wisp.md)**。在 LuCI「网络 → 无线上联」中可扫描 Wi-Fi、打开酒店认证页面或配置 802.1X。自动模式优先使用有线，断线后可切换到已保存的 Wi-Fi。
 - [**wrtix**](https://github.com/DictXiong/wrtix) 支持多台设备的声明式配置管理。网关可同时使用预置的上游 Wi-Fi 和在 LuCI 本地保存的网络。
+- Full AP 和 Full Gateway 均内置 **uacme** 和 LuCI 的「服务 → ACME 证书」页面，支持简体中文。默认不申请证书。请先选择证书颁发机构（CA）和验证方式，再启用申请。
 - 支持[**分级启动容错**](docs/xr1710g-ap-operations.md#日常维护与恢复)。配合兼容的二级 U-Boot，连续启动失败后先进入 OpenWrt failsafe。若 failsafe 也无法启动，再进入 U-Boot 网页恢复。
 - 修复 [**Airoha 桥接卸载**](docs/airoha-bridge-fallback-lifecycle.md) 中的端口转发状态同步和转发表（FDB）老化问题。
 
