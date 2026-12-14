@@ -6,6 +6,9 @@
 'require poll';
 
 const status = rpc.declare({ object: 'wisp', method: 'status' });
+const reveal = rpc.declare({
+	object: 'wisp', method: 'reveal', params: ['id', 'ssid', 'encryption', 'bssid'], nobatch: true
+});
 const scan = rpc.declare({ object: 'wisp', method: 'scan', params: ['band'], nobatch: true });
 const change = rpc.declare({ object: 'wisp', method: 'change', params: ['action', 'id', 'data'], nobatch: true });
 
@@ -53,9 +56,10 @@ const errors = {
 	invalid_file: _('Choose a readable file up to 12 KiB.'),
 	invalid_key: _('Use 8–63 bytes for the password. WPA2-PSK also accepts 64 hexadecimal digits.'),
 	key_required: _('Enter the password for this network.'),
+	key_unavailable: _('Unable to show the saved password. Check your permissions or reopen the network.'),
 	invalid_bands: _('Select at least one band. 6 GHz requires WPA3-SAE or WPA3-Enterprise.'),
 	invalid_mlo: _('MLO requires 5 and 6 GHz with WPA3-SAE or WPA3-Enterprise.'),
-	invalid_bssid: _('Enter a valid BSSID or leave it empty.'),
+	invalid_bssid: _('Enter a valid BSSID or turn off access point locking.'),
 	invalid_priority: _('Enter an integer between 0 and 1000.'),
 	not_found: _('The network no longer exists. Refresh the page.'),
 	disabled: _('Wireless uplink is disabled.'),
@@ -123,8 +127,12 @@ function locked(container, task) {
 }
 
 function closeModal() {
-	for (const input of document.querySelectorAll('.wisp-modal input[type="password"], .wisp-enterprise input'))
-		input.value = '';
+	const form = document.querySelector('.wisp-modal .wisp-form');
+	if (form) {
+		form.dispatchEvent(new Event('wisp-close'));
+		for (const input of form.querySelectorAll('input'))
+			input.value = '';
+	}
 	ui.hideModal();
 }
 
@@ -237,7 +245,98 @@ function enterpriseForm(saved, field, check) {
 	return { panel, update, read, method, identity, replace: replace.box, active: () => !panel.hidden && !inputs.hidden };
 }
 
-function editor(network, found, canConnect, apply) {
+// The editable input is only ever a replacement. Keep a retrieved key in a
+// separate, short-lived preview so it cannot become a local override on save.
+function passwordField(network, allowReveal, alert) {
+	const attrs = { autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false' };
+	const input = E('input', { ...attrs, type: 'password', autocomplete: 'new-password', id: 'wisp-password' });
+	const preview = E('input', { ...attrs, type: 'text', autocomplete: 'off', readonly: '', hidden: '', id: 'wisp-saved' });
+	const label = E('label');
+	const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	icon.setAttribute('viewBox', '0 0 24 24');
+	icon.setAttribute('aria-hidden', 'true');
+	const path = document.createElementNS(icon.namespaceURI, 'path');
+	icon.append(path);
+	const eye = button(icon, toggle);
+	eye.classList.add('wisp-eye');
+	const field = E('div', { 'class': 'wisp-field' }, [
+		label, E('div', { 'class': 'wisp-password' }, [input, preview, eye])
+	]);
+	let revision = 0, timer, pending = false, saved = false, tls = false;
+
+	function draw() {
+		const visible = !preview.hidden || input.type === 'text';
+		const title = visible ? _('Hide password') :
+			saved && !input.value ? _('Show saved password') : _('Show password');
+		label.htmlFor = preview.hidden ? input.id : preview.id;
+		label.textContent = !preview.hidden ? _('Saved password') :
+			tls ? _('Private key passphrase (optional)') : _('Password');
+		eye.title = title;
+		eye.setAttribute('aria-label', title);
+		eye.setAttribute('aria-pressed', String(visible));
+		eye.disabled = pending;
+		path.setAttribute('d', 'M2 12Q12 -3 22 12Q12 27 2 12Z M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0' +
+			(visible ? ' M3 3L21 21' : ''));
+	}
+
+	function hide() {
+		revision++;
+		pending = false;
+		clearTimeout(timer);
+		document.removeEventListener('visibilitychange', hide);
+		window.removeEventListener('pagehide', hide);
+		preview.value = '';
+		preview.hidden = true;
+		input.hidden = false;
+		input.type = 'password';
+		draw();
+	}
+
+	async function toggle() {
+		if (!preview.hidden || input.type === 'text')
+			return hide();
+		document.addEventListener('visibilitychange', hide);
+		window.addEventListener('pagehide', hide);
+		if (!saved || input.value) {
+			input.type = 'text';
+			return draw();
+		}
+		const token = ++revision;
+		pending = true;
+		alert.textContent = '';
+		draw();
+		const result = await reveal(network.id, network.ssid, network.encryption, network.bssid).catch(() => null);
+		if (revision !== token) return;
+		if (!field.isConnected || document.hidden || input.value) return hide();
+		if (!result?.ok || typeof result.key !== 'string' || !result.key) {
+			alert.textContent = problem('key_unavailable');
+			return hide();
+		}
+		pending = false;
+		input.hidden = true;
+		preview.hidden = false;
+		preview.value = result.key;
+		timer = setTimeout(hide, 30000);
+		draw();
+	}
+
+	input.addEventListener('input', () => {
+		if (pending || !preview.hidden || !input.value) hide();
+		else draw();
+	});
+	function update(enabled, isTLS, keep) {
+		tls = isTLS;
+		saved = enabled && keep && allowReveal && !network.eap &&
+			['sae', 'sae-mixed', 'psk2'].includes(network.encryption);
+		field.hidden = !enabled;
+		input.placeholder = tls ? '' : keep ? _('Blank keeps saved password') : _('Required');
+		if (!saved && (pending || !preview.hidden)) hide();
+		else draw();
+	}
+	return { input, field, hide, update };
+}
+
+function editor(network, found, canConnect, apply, canReveal = false) {
 	const existing = !!network;
 	const managed = existing && network.source === 'managed';
 	const n = network || {
@@ -247,8 +346,8 @@ function editor(network, found, canConnect, apply) {
 	};
 	const name = E('input', { type: 'text', value: n.ssid, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
 	const auth = select(security, n.encryption, _('Security'));
-	const password = E('input', { type: 'password', autocomplete: 'new-password', spellcheck: 'false' });
-	const bssid = E('input', { type: 'text', value: n.bssid, placeholder: _('Any access point'), spellcheck: 'false' });
+	const bssid = E('input', { type: 'text', value: found?.bssid || n.bssid, autocomplete: 'off',
+		autocapitalize: 'off', spellcheck: 'false' });
 	const priority = E('input', { type: 'number', min: 0, max: 1000, step: 1, value: n.priority });
 	const alert = errorBox();
 	const field = (label, input) => E('label', { 'class': 'wisp-field' }, [label, input]);
@@ -261,25 +360,30 @@ function editor(network, found, canConnect, apply) {
 	const auto = check(_('Connect automatically'), n.auto_connect);
 	const hidden = check(_('Hidden SSID'), n.hidden);
 	const mlo = check(_('Multi-link operation (MLO)'), n.mlo);
+	const lock = check(_('Lock to this access point'), !!n.bssid);
+	const target = E('div', { 'class': 'wisp-target' }, [field(_('BSSID'), bssid), lock.label]);
+	const showTarget = !!(found?.bssid || n.bssid);
+	const lockedBSSID = () => lock.box.checked ? bssid.value.trim().toLowerCase() : '';
 	const eap = enterpriseForm(n.eap, field, check);
-	const keyField = field(_('Password'), password);
+	const keyField = passwordField(n, canReveal, alert);
+	const password = keyField.input;
 	for (const control of [auth, eap.method, eap.replace])
-		control.addEventListener('change', () => { password.value = ''; });
+		control.addEventListener('change', () => { password.value = ''; keyField.hide(); });
 	const openHint = note(_('Open networks have no password. Only enable automatic connections if you trust this network.'));
 	auth.addEventListener('change', () => {
 		if (auth.value === 'none') auto.box.checked = false;
 	});
 	const selected = () => choices.filter(c => c.box.checked).map(c => c.band);
 	const unchanged = () => n.ssid === name.value && n.encryption === auth.value &&
-		(n.bssid || '').toLowerCase() === bssid.value.trim().toLowerCase();
+		!!n.bssid === lock.box.checked && (n.bssid || '').toLowerCase() === lockedBSSID();
 	const needsKey = () => !n.has_key || !unchanged();
 	function update() {
+		bssid.disabled = !lock.box.checked;
+		bssid.placeholder = bssid.disabled ? _('Any access point') : '02:00:00:00:00:01';
 		eap.update(enterprise(auth.value), unchanged());
 		openHint.hidden = auth.value !== 'none';
-		keyField.hidden = !openHint.hidden || (enterprise(auth.value) && !eap.active());
-		const tls = eap.active() && eap.method.value === 'tls';
-		keyField.firstChild.textContent = tls ? _('Private key passphrase (optional)') : _('Password');
-		password.placeholder = tls ? '' : needsKey() ? _('Required') : _('Blank keeps saved password');
+		keyField.update(openHint.hidden && (!enterprise(auth.value) || eap.active()),
+			eap.active() && eap.method.value === 'tls', !needsKey());
 		const six = choices.find(c => c.band === '6g').box;
 		six.disabled = !sixGHz(auth.value);
 		if (six.disabled) six.checked = false;
@@ -288,8 +392,9 @@ function editor(network, found, canConnect, apply) {
 	}
 
 	async function save(connect) {
+		keyField.hide();
 		const data = {
-			ssid: name.value, encryption: auth.value, bssid: bssid.value.trim().toLowerCase(),
+			ssid: name.value, encryption: auth.value, bssid: lockedBSSID(),
 			priority: priority.valueAsNumber, auto_connect: auto.box.checked, hidden: hidden.box.checked,
 			bands: selected(), mlo: mlo.box.checked
 		};
@@ -302,6 +407,8 @@ function editor(network, found, canConnect, apply) {
 		}
 		if (!data.ssid || bytes(data.ssid) > 32)
 			return fail('invalid_ssid', name);
+		if (lock.box.checked && (!/^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$/.test(data.bssid) || data.bssid === '00:00:00:00:00:00'))
+			return fail('invalid_bssid', bssid);
 		if (eap.active()) {
 			let problemField;
 			data.eap = await locked(form, () => eap.read(password, (code, input) => {
@@ -322,8 +429,6 @@ function editor(network, found, canConnect, apply) {
 		}
 		if (!data.bands.length)
 			return fail('invalid_bands', choices[0].box);
-		if (data.bssid && (!/^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$/.test(data.bssid) || data.bssid === '00:00:00:00:00:00'))
-			return fail('invalid_bssid', bssid);
 		if (!Number.isInteger(data.priority) || data.priority < 0 || data.priority > 1000)
 			return fail('invalid_priority', priority);
 		if (existing) {
@@ -346,17 +451,16 @@ function editor(network, found, canConnect, apply) {
 		field(_('Network name (SSID)'), name),
 		field(_('Security'), auth),
 		eap.panel,
-		keyField,
+		keyField.field,
 		openHint,
+		showTarget ? target : null,
 		group([auto.label, hidden.label]),
 		E('details', { 'class': 'wisp-advanced' }, [
 			E('summary', {}, [_('Advanced settings')]),
 			group(choices.map(c => c.label)),
 			mlo.label,
 			note(_('6 GHz requires WPA3-SAE or WPA3-Enterprise. For MLO, select only 5 and 6 GHz.')),
-			field(_('BSSID'), bssid),
-			found?.bssid ? button(_('Lock to this access point') + ' · ' + found.bssid,
-				() => { bssid.value = found.bssid; update(); }) : null,
+			showTarget ? null : target,
 			field(_('Priority (higher first)'), priority)
 		]),
 		alert,
@@ -366,10 +470,11 @@ function editor(network, found, canConnect, apply) {
 			!existing && canConnect ? button(_('Save and connect'), () => save(true), 'apply') : null
 		], 'right')
 	]);
+	form.addEventListener('wisp-close', keyField.hide);
 	update();
 	ui.showModal(existing ? _('Edit network') : _('Add network'), [form], 'wisp-modal');
 	if (name.value && eap.active()) eap.identity.focus();
-	else (name.value && !keyField.hidden ? password : name).focus();
+	else (name.value && !keyField.field.hidden ? password : name).focus();
 }
 
 function scanner(add) {
@@ -504,7 +609,7 @@ function savedNetwork(n, data, writable, canConnect, apply) {
 		writable ? group([
 			canConnect && !n.disabled && n.id !== data.selected ?
 				button(_('Connect'), () => apply('connect', n.id), 'action') : null,
-			!n.disabled ? button(_('Edit'), () => editor(n, null, canConnect, apply)) : null,
+			!n.disabled ? button(_('Edit'), () => editor(n, null, canConnect, apply, data.can_reveal === true)) : null,
 			managed && (n.overridden || n.disabled) ?
 				button(_('Restore defaults'), () => confirmNetwork('reset', n, apply)) : null,
 			!n.disabled ? button(managed ? _('Disable') : _('Forget'),
@@ -586,7 +691,7 @@ return view.extend({
 				controls.replaceChildren(...items.filter(Boolean));
 				lastPolicy = policyKey;
 			}
-			const signature = JSON.stringify([canConnect, data.current, data.selected, networks]);
+			const signature = JSON.stringify([canConnect, data.can_reveal, data.current, data.selected, networks]);
 			if (signature === last) return;
 			last = signature;
 			saved.replaceChildren(

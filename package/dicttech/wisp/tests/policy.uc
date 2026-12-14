@@ -45,6 +45,16 @@ check(!p.choose(auto, radios, [{ ...a, encryption: 'none' }], {}), 'reject downg
 check(p.choose(auto, radios, [{ ...a, encryption: 'sae-mixed' }], {}).n.encryption == 'sae', 'keep SAE on transition network');
 check(!p.choose({ ...auto, networks: [{ ...home, bssid: '02:00:00:00:00:01' }] }, radios, cells, {}), 'BSSID mismatch');
 check(p.choose({ ...auto, networks: [{ ...home, bssid: uc(a.bssid) }] }, radios, cells, {}), 'BSSID normalized');
+// The address shown after a scan is only a suggestion unless the user pins it.
+const nearby = { ...a, bssid: '02:11:22:a0:b0:c1', signal: -38 };
+const unlocked = { ...auto, networks: [{ ...home, bssid: '' }] };
+const pinned = { ...auto, networks: [{ ...home, bssid: a.bssid }] };
+const free = p.choose(unlocked, radios, [a, nearby], {});
+const fixed = p.choose(pinned, radios, [a, nearby], {});
+check(free.signal == nearby.signal && fixed.signal == a.signal, 'same SSID with a stronger neighbor');
+check(p.choose(unlocked, radios, [nearby], {}) && !p.choose(pinned, radios, [nearby], {}), 'pinned AP unavailable');
+check(!exists(p.vif(free, radios, 'token')['wifi-iface'].beta.wisp_uplink.config, 'bssid'), 'no implicit STA lock');
+check(p.vif(fixed, radios, 'token')['wifi-iface'].beta.wisp_uplink.config.bssid === a.bssid, 'explicit STA lock');
 check(!p.choose({ ...auto, networks: [{ ...home, disabled: true }, { ...other, auto_connect: false }] }, radios, cells, {}), 'no unwanted autoconnect');
 check(p.choose({ ...auto, networks: [{ ...home, hidden: true }] }, radios, [], {}).n.id == home.id, 'hidden probe');
 check(p.fingerprint(home) == p.fingerprint({ ...home, priority: 9 }), 'priority change does not disrupt an uplink');

@@ -3,7 +3,7 @@
 'use strict';
 
 import * as fs from 'fs';
-import { load, summary, change } from './subject.uc';
+import { load, summary, change, reveal } from './subject.uc';
 
 const managed = './config/wisp';
 const local = './config/wisp_local';
@@ -57,6 +57,14 @@ function find(name) {
 	return null;
 }
 
+function check_reveal(n, expected) {
+	let before = fs.readfile(local), answer = reveal(n.id, n.ssid, n.encryption, n.bssid);
+	expect(length(answer) == 2 && (expected == null ?
+		(answer.ok === false && answer.error === 'key_unavailable' && !exists(answer, 'key')) :
+		(answer.ok === true && answer.key === expected)), 'personal key disclosure boundary');
+	expect(fs.readfile(local) === before, 'viewing a password never writes an override');
+}
+
 let state = load();
 expect(!state.enabled && !state.managed && !state.mode_overridden && state.mode === 'wired',
 	'standalone defaults');
@@ -71,6 +79,7 @@ let open = { ssid: 'Lobby', encryption: 'none' };
 let localId = request('save', '', open);
 let n = find(localId);
 expect(!n.has_key && !n.auto_connect && n.priority === 50 && n.source === 'local', 'open defaults');
+check_reveal(n, null);
 expect(join(',', n.bands) === '5g,2g', 'default bands');
 fs.chmod(local, 0644);
 request('connect', localId);
@@ -89,12 +98,17 @@ let secureId = request('save', '', secure);
 n = find(secureId);
 expect(n.ssid === secure.ssid && n.key === secure.key && n.auto_connect && n.mlo &&
 	n.hidden && join(',', n.bands) === '6g,5g', 'exact quoted UCI round trip');
+check_reveal(n, secure.key);
+for (let changed in [{ id: '' }, { id: '../wisp' }, { id: localId }, { ssid: 'Other' },
+                     { encryption: 'psk2' }, { bssid: '02:00:00:00:00:09' }])
+	check_reveal({ ...n, ...changed }, null);
 request('save', secureId, { priority: 0 });
 expect(find(secureId).key === secure.key && find(secureId).priority === 0, 'local sparse edit');
 reject('key_required', 'save', secureId, { ssid: 'Elsewhere' });
 reject('key_required', 'save', secureId, { bssid: '02:11:22:33:44:55' });
 reject('invalid_id', 'reset', secureId);
 request('remove', secureId);
+check_reveal(n, null);
 expect(!find(secureId), 'forget local');
 let next = request('save', '', { ...open, ssid: '01234567890123456789012345678901' });
 expect(next !== secureId && next !== localId, 'stable local identifiers');
@@ -124,6 +138,7 @@ reject('invalid_key', 'save', '', { ...psk, key: hex + '0' });
 reject('invalid_key', 'save', '', { ...psk, key: 'x' + substr(hex, 1) });
 let hexId = request('save', '', { ...psk, key: hex, priority: 1000, bands: ['5g'] });
 expect(find(hexId).key === hex && join(',', find(hexId).bands) === '5g', 'raw PSK and single band');
+check_reveal(find(hexId), hex);
 reject('key_required', 'save', hexId, { encryption: 'sae' });
 request('remove', hexId);
 
@@ -142,14 +157,19 @@ expect(load().selected === '' && load().mode === 'wireless', 'mode clears select
 request('mode', '', { mode: 'default' });
 expect(!load().mode_overridden && load().mode === 'wired', 'return to policy');
 request('save', id, { priority: 75 });
+let saved = find(id);
+check_reveal(saved, key1);
 expect(find(id).overridden && find(id).priority === 75 && index(fs.readfile(local), key1) < 0,
 	'managed credentials are not copied');
 reject('key_required', 'save', id, { ssid: 'Suite' });
 reject('key_required', 'save', id, { encryption: 'sae' });
 reject('key_required', 'save', id, { bssid: '' });
 preset('Lobby', key2);
+check_reveal(saved, key2);
 expect(find(id).key === key2 && find(id).priority === 75, 'policy rotation with unrelated local edit');
 request('save', id, { key: key3, bssid: '' });
+check_reveal(saved, null);
+check_reveal(find(id), key3);
 preset('Lobby', key1);
 expect(find(id).key === key3 && find(id).bssid === '', 'explicit key and clear BSSID survive rotation');
 state = load();
@@ -177,6 +197,7 @@ request('save', id, { encryption: 'none' });
 expect(!find(id).has_key && !find(id).auto_connect, 'open downgrade drops credentials and auto-connect');
 request('remove', id);
 expect(find(id).disabled, 'managed tombstone');
+check_reveal(find(id), null);
 reject('disabled', 'connect', id);
 reject('disabled', 'save', id, { priority: 100 });
 request('reset', id);
@@ -247,6 +268,7 @@ reject('invalid_client', 'save', '', { ...school, eap: { ...tls, private_key: ca
 reject('invalid_client', 'save', '', { ...school, eap: { ...tls, client_cert: pem } });
 reject('invalid_eap', 'save', '', { ...school, eap: { ...tls, password: key1 } });
 let campus = request('save', '', school);
+check_reveal(find(campus), null);
 request('save', campus, { priority: 92 });
 expect(find(campus).eap.password == 'x' && find(campus).priority == 92, 'sparse enterprise edit');
 for (let change in [{ ssid: 'Other' }, { encryption: 'wpa3' }, { bssid: '02:11:22:33:44:55' }])
@@ -266,6 +288,7 @@ reject('eap_required', 'save', campus, { ssid: 'Other' });
 request('save', campus, { eap: { ...auth, verify_server: true } });
 expect(current().verify_server === true && find(campus).eap.password == auth.password, 'verification restored');
 request('save', campus, { encryption: 'wpa3', eap: tls, bands: ['5g', '6g'], mlo: true });
+check_reveal(find(campus), null);
 expect(!exists(find(campus).eap, 'password') && find(campus).eap.private_key === pem, 'TLS replaces password');
 encoded = sprintf('%J', summary(load()));
 for (let private in [tls.identity, tls.private_key_passwd, pem, ca, 'client_cert', 'private_key', '"identity"'])
@@ -327,6 +350,7 @@ expect(!load().enabled && load().managed, 'policy disable wins');
 write(managed, original);
 fs.chmod(managed, 0644);
 expect(load().error === 'config_error', 'unsafe key permissions');
+check_reveal(saved, null);
 fs.chmod(managed, 0600);
 write(managed, "config wisp main\n option enabled '1'\n bad-command " + key1 + "\n");
 expect(!load().enabled && !length(load().networks), 'malformed UCI fails closed');

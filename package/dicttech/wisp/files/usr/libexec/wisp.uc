@@ -27,11 +27,29 @@ function show(s, uplink, msg) {
 	message = msg ?? '';
 }
 
-function status() {
+// The ordinary WISP operator ACL grants no access to saved credentials.
+// Authenticate the transport session again for each reveal, including calls
+// made directly on ubus. The UI capability alone is never authorization.
+function can_reveal(sid) {
+	if (type(sid) != 'string' || !match(sid, /^[0-9a-f]{32}$/) || sid == '00000000000000000000000000000000')
+		return false;
+	try {
+		let user = bus.call('session', 'get', { ubus_rpc_session: sid, keys: ['username'] });
+		return user?.values?.username === 'root' && bus.call('session', 'access', {
+			ubus_rpc_session: sid, scope: 'ubus', object: 'wisp', 'function': 'reveal'
+		})?.access === true;
+	}
+	catch (e) {
+		return false;
+	}
+}
+
+function status(req) {
 	let station = active ? link.station() : null;
 	let linkinfo = via == 'wireless' ? wireless : via == 'wired' ? wired : null;
 	return {
 		ok: true, ...catalog.summary(cfg), state, uplink: via, message,
+		can_reveal: can_reveal(req.args.ubus_rpc_session),
 		current: active?.n.id ?? '', ssid: active?.n.ssid ?? '',
 		bssid: station?.bssid ?? '', frequency: station?.frequency ?? 0,
 		signal: station?.signal ?? 0, links: station?.links ?? [],
@@ -358,6 +376,12 @@ let signals = [loop.signal('SIGHUP', reload), loop.signal('SIGTERM', stop), loop
 const transport = { ubus_rpc_session: '' };
 const api = rpc.publish('wisp', {
 	status: { args: transport, call: status },
+	reveal: { args: { ...transport, id: '', ssid: '', encryption: '', bssid: '' }, call: function(req) {
+		let a = req.args;
+		if (!can_reveal(a.ubus_rpc_session))
+			return { ok: false, error: 'key_unavailable' };
+		return catalog.reveal(a.id, a.ssid, a.encryption, a.bssid);
+	} },
 	scan: { args: { ...transport, band: '' }, call: function(req) {
 		if (!(req.args.band in ['2g', '5g', '6g']))
 			return { ok: false, error: 'invalid_bands' };

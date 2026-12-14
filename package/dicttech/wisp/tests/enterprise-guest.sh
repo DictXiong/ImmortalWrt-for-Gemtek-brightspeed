@@ -51,16 +51,47 @@ uhttpd -f -h /www -p 127.0.0.1:8090 -u /ubus >/tmp/luci.log 2>&1 &
 sleep 3
 umask 077
 stage=rpc
-session=$(ubus call session login "$(cat /lab/session.json)" | jsonfilter -e '@.ubus_rpc_session')
-test -n "$session"
+login() {
+	ubus call session login "$(jq -c --arg name "$1" '.username=$name' /lab/session.json)" |
+		jq -re .ubus_rpc_session
+}
+session=$(login fixture)
+admin=$(login root)
+operator=$(login operator)
 rpc() {
 	printf '{"jsonrpc":"2.0","id":1,"method":"call","params":["%s","wisp","%s",%s]}' \
-		"$session" "$1" "$2" >/tmp/request
+		"${3:-$session}" "$1" "$2" >/tmp/request
 	curl -fsS -m 25 -H 'Content-Type: application/json' --data-binary @/tmp/request \
 		http://127.0.0.1:8090/ubus >/tmp/response
 	jq -ce 'select(.result[0]==0)|.result[1]' /tmp/response
 }
-rpc status '{}' | jq -e '.ok' >/dev/null
+stage=password-permissions
+ubus call wisp status | jq -e '.ok and .can_reveal == false' >/dev/null
+rpc status '{}' | jq -e '.ok and .can_reveal == false' >/dev/null
+rpc status '{}' "$operator" | jq -e '.can_reveal == false' >/dev/null
+rpc status '{}' "$admin" | jq -e '.can_reveal == true' >/dev/null
+stage=password-save
+personal=$(jq -cn --rawfile key /lab/wifi \
+	'{action:"save", id:"", data:{ssid:"Personal", encryption:"sae", key:($key | rtrimstr("\n"))}}')
+saved=$(rpc change "$personal" | jq -re 'select(.ok)|.id')
+query=$(jq -cn --arg id "$saved" '{id:$id,ssid:"Personal",encryption:"sae",bssid:""}')
+stage=password-acl
+if rpc reveal "$query" >/dev/null; then exit 1; fi
+jq -e '.error.code == -32002 or .result[0] == 6' /tmp/response >/dev/null
+stage=password-session
+rpc reveal "$query" "$operator" | jq -e '.ok == false and (has("key") | not)' >/dev/null
+ubus call wisp reveal "$query" | jq -e '.ok == false and (has("key") | not)' >/dev/null
+stage=password-reveal
+rpc reveal "$query" "$admin" | jq -e --rawfile key /lab/wifi \
+	'. == {ok:true,key:($key | rtrimstr("\n"))}' >/dev/null
+rpc status '{}' "$admin" | jq -e '.networks[0].has_key and (.networks[0] | has("key") | not)' >/dev/null
+ubus call session destroy "{\"ubus_rpc_session\":\"$admin\"}"
+stale=$(printf '%s' "$query" | jq -c --arg sid "$admin" '.ubus_rpc_session=$sid')
+ubus call wisp reveal "$stale" | jq -e '. == {ok:false,error:"key_unavailable"}' >/dev/null
+admin=$(login root)
+rpc change "{\"action\":\"remove\",\"id\":\"$saved\",\"data\":{}}" | jq -e '.ok' >/dev/null
+rpc reveal "$query" "$admin" | jq -e '.ok == false and (has("key") | not)' >/dev/null
+echo 'WISP PASS personal password ACL and session checks'
 stage=scan
 rpc scan '{"band":"2g"}' | jq -e '.ok and (.results|any(.ssid=="sample" and .encryption=="wpa3-mixed"))' >/dev/null
 echo 'WISP PASS scan'
@@ -92,6 +123,9 @@ check() {
 	stage="$1/save"
 	reply=$(rpc change "$(cat /lab/"$1".json)")
 	id=$(echo "$reply" | jq -re 'select(.ok)|.id')
+	stage="$1/credential-boundary"
+	query=$(jq -c --arg id "$id" '{id:$id,ssid:.data.ssid,encryption:.data.encryption,bssid:""}' /lab/"$1".json)
+	rpc reveal "$query" "$admin" | jq -e '. == {ok:false,error:"key_unavailable"}' >/dev/null
 	stage="$1/connect"
 	rpc change "{\"action\":\"connect\",\"id\":\"$id\",\"data\":{}}" | jq -e '.ok' >/dev/null
 	for _ in $(seq 1 50); do

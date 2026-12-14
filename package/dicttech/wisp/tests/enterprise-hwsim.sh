@@ -38,6 +38,7 @@ done >modules
 # Ephemeral CA and user. The test CA is absent from the system bundle.
 openssl rand -hex 14 >login
 openssl rand -hex 18 >pin
+openssl rand -hex 16 >wifi
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -sha256 -days 1 \
 	-subj '/CN=WISP test CA' -keyout ca.key -out ca.pem -addext basicConstraints=critical,CA:TRUE
 for role in server client; do
@@ -54,14 +55,26 @@ openssl x509 -in client.pem -outform DER -out client.der
 openssl pkey -in client.key -outform DER -out client-key.der
 openssl pkcs8 -topk8 -in client.key -v2 aes-256-cbc -passout file:pin -out encrypted.key
 printf '* PEAP,TTLS,TLS\n"tester" MSCHAPV2,TTLS-MSCHAPV2,TTLS-PAP "%s" [2]\n' "$(cat login)" >users
+login_hash=$(openssl passwd -6 -stdin <login)
 cat >../etc/config/rpcd <<EOF
 config rpcd
 	option socket /var/run/ubus/ubus.sock
 config login
 	option username 'fixture'
-	option password '$(openssl passwd -6 -stdin <login)'
+	option password '$login_hash'
 	list read 'luci-app-wisp'
 	list write 'luci-app-wisp'
+config login
+	option username 'operator'
+	option password '$login_hash'
+	list read 'luci-app-wisp'
+	list write 'luci-app-wisp'
+	list write 'luci-app-wisp-secrets'
+config login
+	option username 'root'
+	option password '$login_hash'
+	list read '*'
+	list write '*'
 EOF
 printf '{"username":"fixture","password":"%s"}' "$(cat login)" >session.json
 python3 - <<'PY'

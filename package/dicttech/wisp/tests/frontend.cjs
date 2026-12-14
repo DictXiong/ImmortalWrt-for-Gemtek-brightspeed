@@ -14,6 +14,11 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const source = read('luci/www/luci-static/resources/view/network/wisp.js');
 const css = read('luci/www/luci-static/resources/view/network/wisp.css');
 const menu = JSON.parse(read('luci/usr/share/luci/menu.d/luci-app-wisp.json'))['admin/network/wisp'];
+const acl = JSON.parse(read('luci/usr/share/rpcd/acl.d/luci-app-wisp.json'));
+assert.deepEqual(acl['luci-app-wisp'].read.ubus.wisp, ['status']);
+assert.deepEqual(acl['luci-app-wisp'].write.ubus.wisp, ['scan', 'change']);
+assert.deepEqual(acl['luci-app-wisp-secrets'].write.ubus.wisp, ['reveal']);
+assert(!acl['luci-app-wisp-secrets'].read);
 assert.deepEqual(menu.action, { type: 'view', path: 'network/wisp' });
 assert.deepEqual(menu.depends.acl, ['luci-app-wisp']);
 assert.deepEqual(menu.depends.uci, { network: { wan: 'interface' } });
@@ -22,7 +27,7 @@ const zh = Object.fromEntries(Array.from(read('po/zh_Hans/wisp.po')
 for (const [,key] of source.matchAll(/_\('([^']+)'\)/g)) assert(zh[key], 'Missing translation: ' + key);
 assert.equal(zh[menu.title], '无线上联');
 
-async function setup(browser, { mobile = false, readonly = false, standalone = false } = {}) {
+async function setup(browser, { mobile = false, readonly = false, standalone = false, maofan = false } = {}) {
 	const page = await browser.newPage({ viewport: mobile ? { width: 360, height: 780 } : { width: 1280, height: 900 } });
 	page.setDefaultTimeout(3500);
 	const errors = [];
@@ -32,8 +37,14 @@ async function setup(browser, { mobile = false, readonly = false, standalone = f
 		return route.abort();
 	});
 	await page.setContent('<body><div id="content-wrap"><div id="content"><div id="maincontent"><div id="view"></div></div></div></div></body>');
-	await page.addStyleTag({ path: path.join(assets, 'glass/css/cascade.css') });
-	if (mobile) await page.addStyleTag({ path: path.join(assets, 'glass/css/dark.css') });
+	if (maofan) {
+		const style = file => fs.readFileSync(path.join(assets, 'maofan', file), 'utf8');
+		await page.addStyleTag({ content: style('cascade.css').replace('@import url("bootstrap.css");', () => style('bootstrap.css')) });
+	}
+	else {
+		await page.addStyleTag({ path: path.join(assets, 'glass/css/cascade.css') });
+		if (mobile) await page.addStyleTag({ path: path.join(assets, 'glass/css/dark.css') });
+	}
 	await page.addScriptTag({ path: path.join(assets, 'resources/luci.js') });
 	await page.addScriptTag({ path: path.join(assets, 'resources/cbi.js') });
 	await page.evaluate(async ({ source, css, uiSource, readonly, standalone, labels }) => {
@@ -61,7 +72,7 @@ async function setup(browser, { mobile = false, readonly = false, standalone = f
 			uplink: standalone ? 'none' : 'wireless', current: standalone ? '' : pre.id,
 			selected: '', ssid: pre.ssid, bssid: '02:00:00:00:00:01', signal: -56, frequency: 5180,
 			ipv4: '192.0.2.3', ipv6: '2001:db8:1111:2222:3333:4444:5555:6666',
-			networks: standalone ? [] : [pre, local], message: ''
+			networks: standalone ? [] : [pre, local], message: '', can_reveal: !readonly
 		};
 		window.calls = [];
 		const rpc = { declare({ object, method, params }) {
@@ -77,6 +88,13 @@ async function setup(browser, { mobile = false, readonly = false, standalone = f
 				}
 				const body = Object.fromEntries(params.map((k, i) => [k, args[i]]));
 				calls.push(structuredClone(body));
+				if (method === 'reveal') {
+					if (window.fail === 'reveal') throw Error('private transport error');
+					const result = { ok: true, key: 'fixture-only-' + body.id };
+					if (window.holdReveal)
+						return new Promise(resolve => { window.finishReveal = () => resolve(result); });
+					return result;
+				}
 				if (method === 'scan') {
 					const ap = { ssid: 'Café <img src=x>', channel: 36, encryption: 'sae', bssid: '02:00:00:00:00:02', signal: -42 };
 					if (window.enterpriseScan) return { ok: true, results: [{ ...ap, encryption: 'wpa2' }] };
@@ -120,7 +138,7 @@ async function setup(browser, { mobile = false, readonly = false, standalone = f
 				.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.className));
 		assert.deepEqual(overflow, [], 'Unexpected horizontal scrolling');
 		if (process.env.FRONTEND_SCREENSHOTS)
-			await page.screenshot({ path: path.join(process.env.FRONTEND_SCREENSHOTS, name + '.png'), fullPage: true, animations: 'disabled' });
+			await page.screenshot({ path: path.join(process.env.FRONTEND_SCREENSHOTS, (maofan ? 'maofan-' : '') + name + '.png'), fullPage: true, animations: 'disabled' });
 	};
 	const close = async () => { await page.close(); assert.deepEqual(errors, []); };
 	return { page, shot, close };
@@ -180,13 +198,16 @@ async function desktop(browser) {
 
 	await click(managed, 'Edit');
 	await modal.locator('summary').click();
-	await modal.getByLabel('BSSID').fill('ff:ff:ff:ff:ff:ff');
+	await modal.getByLabel('Lock to this access point').check();
 	await click(modal, 'Save');
-	assert.match(await modal.getByRole('alert').textContent(), /password/);
-	await key.fill('x'.repeat(16));
+	assert.match(await modal.getByRole('alert').textContent(), /BSSID/);
+	await modal.getByLabel('BSSID').fill('ff:ff:ff:ff:ff:ff');
 	await click(modal, 'Save');
 	assert.match(await modal.getByRole('alert').textContent(), /BSSID/);
 	await modal.getByLabel('BSSID').fill('02:00:00:00:00:09');
+	await click(modal, 'Save');
+	assert.match(await modal.getByRole('alert').textContent(), /password/);
+	await key.fill('x'.repeat(16));
 	await page.evaluate(() => { window.fail = 'save'; });
 	await click(modal, 'Save');
 	assert.match(await modal.getByRole('alert').textContent(), /busy/);
@@ -243,8 +264,8 @@ async function desktop(browser) {
 	await close();
 }
 
-async function phone(browser) {
-	const { page, shot, close } = await setup(browser, { mobile: true });
+async function phone(browser, maofan = false) {
+	const { page, shot, close } = await setup(browser, { mobile: true, maofan });
 	const modal = page.getByRole('dialog');
 	await shot('mobile');
 	await click(page, '扫描');
@@ -280,15 +301,25 @@ async function phone(browser) {
 	await click(modal, '添加');
 	await shot('mobile-form');
 	assert.equal(await modal.getByLabel('网络名称（SSID）').inputValue(), 'Café <img src=x>');
+	const password = modal.locator('#wisp-password');
+	await password.fill('z'.repeat(12));
+	await click(modal, '显示密码');
+	assert.equal(await password.getAttribute('type'), 'text');
+	await click(modal, '隐藏密码');
+	assert.equal(await password.getAttribute('type'), 'password');
+	assert.equal(await password.inputValue(), 'z'.repeat(12));
 	await modal.locator('summary').click();
 	assert.equal(await modal.getByLabel('6 GHz', { exact: true }).isChecked(), true);
 	const mlo = modal.getByLabel('多链路操作（MLO）');
 	assert.equal(await mlo.isDisabled(), true);
 	await modal.getByLabel('5 GHz', { exact: true }).check();
 	await mlo.check();
-	await modal.getByRole('button', { name: /锁定此接入点/ }).click();
+	assert.equal(await modal.getByLabel('BSSID').inputValue(), '02:00:00:00:00:02');
+	assert(await modal.getByLabel('BSSID').isDisabled());
+	assert(!await modal.getByLabel('锁定此接入点').isChecked());
+	await modal.getByLabel('锁定此接入点').check();
+	assert(await modal.getByLabel('BSSID').isEnabled());
 	await shot('mobile-options');
-	await modal.locator('input[type=password]').fill('z'.repeat(12));
 	await page.evaluate(() => { window.fail = 'connect'; });
 	await click(modal, '保存并连接');
 	const [save, connect] = await page.evaluate(() => calls.slice(-2));
@@ -298,6 +329,142 @@ async function phone(browser) {
 	} });
 	assert.deepEqual(connect, { action: 'connect', id: 'local_2', data: {} });
 	assert.match(await page.locator('#wisp').textContent(), /网络已保存/);
+	await click(page.locator('#wisp .wisp-row').first(), '编辑');
+	await click(modal, '显示已保存的密码');
+	assert.equal(await modal.getByLabel('已保存的密码', { exact: true }).inputValue(), 'fixture-only-managed_alpha');
+	await shot('mobile-preview');
+	await click(modal, '取消');
+	assert.equal(await page.locator('#wisp-saved').inputValue(), '');
+	await close();
+}
+
+async function passwords(browser, maofan) {
+	const { page, shot, close } = await setup(browser, { maofan });
+	await page.clock.install();
+	const modal = page.getByRole('dialog');
+	const managed = page.locator('.wisp-row').first(), local = page.locator('.wisp-row').last();
+	const draft = page.locator('#wisp-password'), preview = page.locator('#wisp-saved');
+	const show = () => click(modal, 'Show saved password');
+	const count = () => page.evaluate(() => calls.length);
+	const hidden = async () => {
+		assert.equal(await preview.inputValue(), '');
+		assert(await preview.isHidden());
+	};
+	await click(managed, 'Edit');
+	await page.evaluate(() => refreshWisp());
+	await hidden();
+	assert.equal(await count(), 0);
+	await show();
+	assert.deepEqual(await lastCall(page), {
+		id: 'managed_alpha', ssid: 'Lobby guest', encryption: 'psk2', bssid: ''
+	});
+	assert.equal(await preview.inputValue(), 'fixture-only-managed_alpha');
+	assert(!await preview.isEditable() && await draft.isHidden());
+	assert.equal(await draft.inputValue(), '');
+	await shot('preview');
+	await click(modal, 'Hide password');
+	await hidden();
+	await show();
+	await page.clock.fastForward(31000);
+	await hidden();
+	await show();
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await hidden();
+	await show();
+	await modal.locator('summary').click();
+	await modal.getByRole('spinbutton').fill('92');
+	await click(modal, 'Save');
+	assert.deepEqual((await lastCall(page)).data, { priority: 92 });
+	await hidden();
+
+	await click(local, 'Edit');
+	await show();
+	assert.equal(await preview.inputValue(), 'fixture-only-local_1');
+	await modal.getByLabel('Network name (SSID)').fill('Other');
+	await hidden();
+	const previous = await count();
+	await draft.fill('new draft');
+	await click(modal, 'Show password');
+	assert.equal(await draft.getAttribute('type'), 'text');
+	assert.equal(await count(), previous, 'draft visibility never fetches a saved key');
+	await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	assert.equal(await draft.getAttribute('type'), 'password');
+	assert.equal(await draft.inputValue(), 'new draft');
+	await click(modal, 'Show password');
+	await page.keyboard.press('Escape');
+	await hidden();
+	assert.equal(await draft.inputValue(), '');
+	assert.equal(await draft.getAttribute('type'), 'password');
+
+	await click(managed, 'Edit');
+	await page.evaluate(() => { window.fail = 'reveal'; });
+	await show();
+	assert.match(await modal.getByRole('alert').textContent(), /Unable to show/);
+	assert.doesNotMatch(await modal.innerText(), /private transport/);
+	await hidden();
+	await page.evaluate(() => { window.fail = ''; window.holdReveal = true; });
+	await show();
+	await page.evaluate(() => { window.dispatchEvent(new Event('pagehide')); finishReveal(); });
+	await hidden();
+	await show();
+	await draft.fill('replacement');
+	await page.evaluate(() => finishReveal());
+	await hidden();
+	assert.equal(await draft.inputValue(), 'replacement');
+	await click(modal, 'Show password');
+	await click(modal, 'Save');
+	assert.deepEqual((await lastCall(page)).data, { key: 'replacement' });
+	assert.equal(await draft.inputValue(), '');
+
+	await click(managed, 'Edit');
+	await show();
+	await click(modal, 'Cancel');
+	await page.evaluate(() => finishReveal());
+	await hidden();
+	await page.evaluate(async () => {
+		window.holdReveal = false;
+		state.can_reveal = false;
+		await refreshWisp();
+	});
+	await click(managed, 'Edit');
+	assert.equal(await modal.getByRole('button', { name: 'Show saved password' }).count(), 0);
+	const before = await count();
+	await draft.fill('local entry');
+	await click(modal, 'Show password');
+	assert.equal(await draft.getAttribute('type'), 'text');
+	assert.equal(await count(), before);
+	await click(modal, 'Cancel');
+	await close();
+}
+
+async function accessPointLock(browser) {
+	const { page, close } = await setup(browser);
+	const modal = page.getByRole('dialog');
+	const lock = modal.getByLabel('Lock to this access point');
+	const address = modal.getByLabel('BSSID');
+	await click(page, 'Scan');
+	await click(modal, 'Add');
+	assert(await address.isVisible() && await address.isDisabled() && !await lock.isChecked());
+	assert.equal(await address.inputValue(), '02:00:00:00:00:02');
+	await lock.check();
+	await lock.uncheck();
+	await modal.getByLabel('Password', { exact: true }).fill('local entry');
+	await click(modal, 'Save');
+	assert.equal((await lastCall(page)).data.bssid, '');
+	await page.evaluate(async () => {
+		state.networks[0].bssid = '02:00:00:00:00:02';
+		await refreshWisp();
+	});
+	await click(page.locator('.wisp-row').first(), 'Edit');
+	assert(await lock.isChecked() && await address.isEnabled());
+	await click(modal, 'Show saved password');
+	await lock.uncheck();
+	assert.equal(await modal.locator('#wisp-saved').inputValue(), '');
+	await click(modal, 'Save');
+	assert.match(await modal.getByRole('alert').textContent(), /password/);
+	await modal.getByLabel('Password', { exact: true }).fill('new local key');
+	await click(modal, 'Save');
+	assert.deepEqual((await lastCall(page)).data, { bssid: '', key: 'new local key' });
 	await close();
 }
 
@@ -323,12 +490,16 @@ async function enterprise(browser) {
 	await click(modal, 'Save');
 	assert.match(await error(), /1–253/);
 	await pass.fill('short');
+	await click(modal, 'Show password');
+	assert.equal(await field('Password').inputValue(), 'short');
+	await click(modal, 'Hide password');
 	await shot('peap');
 	await click(modal, 'Save');
 	assert.deepEqual((await lastCall(page)).data.eap, {
 		eap_type: 'peap', auth: 'MSCHAPV2', identity: 'test-user', anonymous_identity: 'test-outer',
 		password: 'short', domain_match: 'auth.example.invalid', ca_cert: 'system'
 	});
+	assert.equal((await lastCall(page)).data.bssid, '');
 	assert.equal((await lastCall(page)).data.key, undefined);
 	await page.evaluate(async () => {
 		state.networks[0] = { ...state.networks[0], has_key: false, encryption: 'wpa3',
@@ -339,6 +510,7 @@ async function enterprise(browser) {
 	assert.match(await managed.textContent(), /EAP-TTLS/);
 	await click(managed, 'Edit');
 	assert(!await pass.isVisible());
+	assert.equal(await modal.getByRole('button', { name: 'Show saved password' }).count(), 0);
 	assert(!await field('Identity').isVisible());
 	await modal.locator('summary').click();
 	await modal.getByRole('spinbutton').fill('222');
@@ -379,6 +551,9 @@ async function enterprise(browser) {
 	await field('Client certificate').setInputFiles(ca);
 	await field('Client private key').setInputFiles(ca);
 	await field('Private key passphrase (optional)').fill('test passphrase');
+	await click(modal, 'Show password');
+	assert.equal(await field('Private key passphrase (optional)').getAttribute('type'), 'text');
+	await click(modal, 'Hide password');
 	await modal.locator('summary').click();
 	await field('6 GHz').check();
 	await shot('tls');
@@ -515,6 +690,13 @@ async function standalone(browser) {
 	try {
 		await desktop(browser);
 		await phone(browser);
+		await passwords(browser, false);
+		await accessPointLock(browser);
+		if (fs.existsSync(path.join(assets, 'maofan/cascade.css'))) {
+			await passwords(browser, true);
+			await phone(browser, true);
+			console.log('PASS: WISP MaoFan desktop and mobile');
+		}
 		await standalone(browser);
 		await enterprise(browser);
 		await serverTrust(browser);

@@ -282,6 +282,25 @@ function failure(error) {
 	return { ok: false, error };
 }
 
+function valid_id(id) {
+	return clean(id) && match(id, /^(managed_[A-Za-z0-9_]+|local_[0-9]+)$/);
+}
+
+// Only the authenticated reveal RPC may request one effective personal key.
+// Re-read the committed catalog in case the network changed since the edit
+// dialog opened. Never expose a shadowed preset or any part of an EAP profile.
+export function reveal(id, ssid, encryption, bssid) {
+	try {
+		let item = valid_id(id) ? inspect().items[id] : null;
+		if (item && !item.disabled && !item.eap && item.key &&
+		    item.encryption in ['psk2', 'sae', 'sae-mixed'] &&
+		    item.ssid === ssid && item.encryption === encryption && item.bssid === bssid)
+			return { ok: true, key: item.key };
+	}
+	catch (e) {}
+	return failure('key_unavailable');
+}
+
 function apply(ctx, action, id, data) {
 	let state = ctx.state, base = ctx.bases[id], item = ctx.items[id];
 	let main = {
@@ -296,7 +315,7 @@ function apply(ctx, action, id, data) {
 		return failure('invalid_data');
 	if (index(['save', 'remove', 'reset', 'connect'], action) >= 0) {
 		if (id !== '' || action != 'save') {
-			if (!clean(id) || !match(id, /^(managed_[A-Za-z0-9_]+|local_[0-9]+)$/))
+			if (!valid_id(id))
 				return failure('invalid_id');
 			if (!item)
 				return failure('not_found');

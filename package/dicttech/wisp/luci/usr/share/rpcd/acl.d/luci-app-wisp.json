@@ -3,5 +3,9 @@
 		"description": "Manage wireless uplinks",
 		"read": { "ubus": { "wisp": [ "status" ] } },
 		"write": { "ubus": { "wisp": [ "scan", "change" ] } }
+	},
+	"luci-app-wisp-secrets": {
+		"description": "View a saved personal Wi-Fi uplink password",
+		"write": { "ubus": { "wisp": [ "reveal" ] } }
 	}
 }

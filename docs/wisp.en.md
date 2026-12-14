@@ -14,8 +14,7 @@ uplink manager or show its page.
    set the correct country in **Network → Wireless**, enable the required
    radios and secure your local Wi-Fi first.
 2. Select **Scan**, choose a band and **Add** the hotel network. You can
-   enter the network manually and mark a hidden SSID. A BSSID can pin a
-   specific access point when several share a name.
+   enter the network manually and mark a hidden SSID.
 3. Check the security type, enter the password and choose **Save and connect**.
    Use **Save** alone to keep an entry for later. Open networks default to
    manual selection. Only enable automatic connections for trusted networks.
@@ -27,6 +26,33 @@ uplink manager or show its page.
 
 LuCI runs locally. Neither network selection nor editing requires a controller,
 Nix or `openwrt-rebuild`. Images contain no upstream credentials.
+
+### Choosing an access point
+
+Adding a scan result fills in the access point's BSSID. **Lock to this access
+point** is off by default. Saving leaves the BSSID unrestricted so the router
+can choose other access points with the same SSID, for example if you change
+hotel rooms.
+
+Enable the lock to use only that BSSID. If the access point goes offline,
+this entry cannot connect to another one with the same SSID. For manual
+entries, enable the lock and enter the BSSID under **Advanced settings**.
+Editing an existing network preserves its lock setting.
+
+### Viewing passwords
+
+Use the eye icon to show or hide what you are typing, including an 802.1X
+password or private key passphrase.
+
+When editing a personal network (WPA2-PSK, WPA3-SAE or mixed), leave the
+password field empty and select **Show saved password**. This requires a
+`root` session with write access to `luci-app-wisp-secrets`. The read-only
+preview shows the effective password for just that preset or local entry.
+Viewing it creates no local override.
+
+The preview clears after 30 seconds or as soon as you select **Hide
+password**, switch tabs or close the editor. The wireless uplink page never
+returns saved 802.1X passwords, private keys or private key passphrases.
 
 ## Join a campus or enterprise network
 

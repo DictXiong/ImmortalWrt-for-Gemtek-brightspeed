@@ -1,7 +1,7 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: luci-app-wisp\n"
-"PO-Revision-Date: 2026-12-13 02:24+0800\n"
+"PO-Revision-Date: 2026-12-14 19:43+0800\n"
 "Last-Translator: OpenAI Codex\n"
 "Language-Team: Simplified Chinese\n"
 "Language: zh_Hans\n"
@@ -199,14 +199,17 @@ msgstr "密码长度应为 8–63 字节。WPA2-PSK 也支持 64 位十六进制
 msgid "Enter the password for this network."
 msgstr "请输入此网络的密码。"
 
+msgid "Unable to show the saved password. Check your permissions or reopen the network."
+msgstr "无法显示已保存的密码。请检查权限，或重新打开该网络的编辑窗口。"
+
 msgid "Select at least one band. 6 GHz requires WPA3-SAE or WPA3-Enterprise."
 msgstr "请至少选择一个频段。6 GHz 需要使用 WPA3-SAE 或 WPA3-Enterprise。"
 
 msgid "MLO requires 5 and 6 GHz with WPA3-SAE or WPA3-Enterprise."
 msgstr "MLO 需要同时选择 5 GHz 和 6 GHz，并使用 WPA3-SAE 或 WPA3-Enterprise。"
 
-msgid "Enter a valid BSSID or leave it empty."
-msgstr "请输入有效的 BSSID，或留空。"
+msgid "Enter a valid BSSID or turn off access point locking."
+msgstr "请输入有效的 BSSID，或取消锁定接入点。"
 
 msgid "Enter an integer between 0 and 1000."
 msgstr "请输入 0 到 1000 之间的整数。"
@@ -261,6 +264,18 @@ msgstr "多链路操作（MLO）"
 
 msgid "Password"
 msgstr "密码"
+
+msgid "Show password"
+msgstr "显示密码"
+
+msgid "Hide password"
+msgstr "隐藏密码"
+
+msgid "Saved password"
+msgstr "已保存的密码"
+
+msgid "Show saved password"
+msgstr "显示已保存的密码"
 
 msgid "Open networks have no password. Only enable automatic connections if you trust this network."
 msgstr "开放网络没有密码。请仅在信任此网络时开启自动连接。"
