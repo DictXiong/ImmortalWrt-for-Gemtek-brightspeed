@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # This file was generated entirely by AI.
 # It has not been reviewed line by line by a human.
-"""Test the patched cfg80211 MLO signal reporting on the build host.
+"""Compile the patched cfg80211 and dnsmasq paths on the build host.
 
 Pass the target build directory after package preparation or make world.
-No network devices or root permissions are needed.
+No network devices, system clock changes or root permissions are needed.
 """
 
 import argparse
@@ -24,6 +24,7 @@ def main():
     target = args.target.resolve()
     tests = Path(__file__).resolve().parent
     backports, = target.glob('linux-airoha_an7581/mac80211-regular/backports-*/net/wireless/nl80211.c')
+    leases, = target.glob('dnsmasq-nodhcpv6/dnsmasq-*/src/lease.c')
     source = backports.read_text()
     begin = source.index('static int nl80211_put_mld_signal(')
     end = source.index('\n}\n', begin)
@@ -37,6 +38,7 @@ def main():
         (work / 'mld.h').write_text(source[begin:end + 3])
         for name, flags in [
             ('mlo_signal', ['-I.', '-I', backports.parents[2] / 'include/uapi']),
+            ('dnsmasq_clock', ['-DNO_DHCP6', '-I', leases.parent]),
         ]:
             exe = work / name
             subprocess.run([*cc, *flags, tests / f'test_{name}.c', '-o', exe], cwd=work, check=True)

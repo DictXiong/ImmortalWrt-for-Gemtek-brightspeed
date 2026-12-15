@@ -22,6 +22,13 @@ For MLO stations, cfg80211 selects the current and average signal independently
 from the most recently active link reporting each value. A zero dBm reading
 on an unused link no longer hides a valid sample. Per-link data stays intact.
 
+When DHCP is enabled, dnsmasq can issue leases before the first time sync.
+A wall clock step preserves the remaining lease time and updates DHCP host
+records. LuCI still reads Unix expiry times from the standard lease files.
+Each instance keeps its clock offset in RAM under `/var/run/dnsmasq/` for
+service restarts during the same boot. Replacing or editing the lease file
+invalidates that offset. A power cycle clears this state.
+
 Both roles use BBR by default for new TCP connections on the router.
 The `kmod-tcp-bbr` package loads `tcp_bbr` and sets
 `net.ipv4.tcp_congestion_control=bbr` in `/etc/sysctl.d/12-tcp-bbr.conf`.
