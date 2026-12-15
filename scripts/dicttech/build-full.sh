@@ -112,6 +112,10 @@ python3 scripts/dicttech/check-build.py --device "$device" --layout "$layout" --
 prefix="immortalwrt-for-$device-$version-airoha-an7581-$profile"
 image="bin/targets/airoha/an7581/$prefix-squashfs-sysupgrade.itb"
 [[ -f $image ]] || { echo 'Expected current-build image is missing' >&2; exit 1; }
+# Cross-check the actual kernel and package selections for this board.
+bash scripts/check-gemtek-profile-isolation.sh --config .config \
+ --kernel-config build_dir/target-*/linux-airoha_an7581/linux-*/.config \
+ --manifest "bin/targets/airoha/an7581/$prefix.manifest"
 audit=$(mktemp -d "$PWD/tmp/dicttech-image.XXXXXX")
 trap 'rm -rf -- "$audit"' EXIT
 cp bin/dicttech-{wrtix,wrtmesh}-source.{json,tar} bin/targets/airoha/an7581/

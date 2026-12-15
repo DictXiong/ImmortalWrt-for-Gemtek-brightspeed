@@ -32,6 +32,11 @@ class RootfsChecks(unittest.TestCase):
             shutil.copy2(source, target)
             if relative.startswith(('etc/init.d/', 'usr/libexec/', 'lib/apk/commit_hooks.d/')):
                 target.chmod(0o755)
+        bpf = self.root / 'lib/bpf'
+        bpf.mkdir(parents=True, exist_ok=True)
+        (bpf / 'bridger-bpf.o').write_bytes(b'fixture')
+        (self.root / 'etc/config').mkdir(parents=True, exist_ok=True)
+        (self.root / 'etc/config/bridger').write_text("config defaults\n\toption enabled '0'\n")
         wrtmesh = Path(os.environ.get('WRTMESH_SOURCE', check.REPO.parent / 'wrtmesh')).resolve()
         patcher = patch.object(check, 'pinned_wrtmesh', return_value=wrtmesh)
         patcher.start()
@@ -443,6 +448,16 @@ class RootfsChecks(unittest.TestCase):
             with self.assertRaisesRegex(check.RootfsError, 'prepared feed differs from reviewed history patch'):
                 check.history_sources(source)
 
+    def test_bridger_remains_opt_in_without_client_translation(self):
+        bpf = self.root / 'lib/bpf/bridger-mat-bpf.o'
+        bpf.touch()
+        with self.assertRaisesRegex(check.RootfsError, 'bridger client MAC translation'):
+            check.check_rootfs(self.root)
+        bpf.unlink()
+        (self.root / 'etc/config/bridger').write_text("config defaults\n\toption enabled '1'\n")
+        with self.assertRaisesRegex(check.RootfsError, 'bridger must remain opt-in'):
+            check.check_rootfs(self.root)
+
     def test_package_manifest_uses_authoritative_shared_policy(self):
         spec = importlib.util.spec_from_file_location('test_shared_policy', check.REPO / 'scripts/dicttech/check-build.py')
         policy = importlib.util.module_from_spec(spec); spec.loader.exec_module(policy)
@@ -450,7 +465,9 @@ class RootfsChecks(unittest.TestCase):
         manifest.write_text(''.join(name + ' - fixture-version\n' for name in sorted(policy.REQUIRED)))
         self.assertTrue(check.check_rootfs(self.root, manifest=manifest)['passed'])
         base = manifest.read_text()
-        for forbidden in (sorted(policy.FORBIDDEN)[0], 'cpufreq', 'acme-acmesh'):
+        for forbidden in (sorted(policy.FORBIDDEN)[0], 'cpufreq', 'acme-acmesh', 'ustp',
+                          'naoki66-ap-defaults', 'naoki66-proxy-preserve', 'kmod-airoha-xpon',
+                          'ac-agent', 'luci-app-naoki66-ota', 'rtp2httpd', 'honk'):
             manifest.write_text(base + forbidden + ' - fixture-version\n')
             with self.assertRaisesRegex(check.RootfsError, 'actual package policy mismatch'):
                 check.check_rootfs(self.root, manifest=manifest)

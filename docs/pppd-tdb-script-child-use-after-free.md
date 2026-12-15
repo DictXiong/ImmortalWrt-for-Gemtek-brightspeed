@@ -3,6 +3,11 @@
 适用范围：`naoki66/ImmortalWrt-for-Pon`，`airoha/an7581`，XG2010G / XG-040G-MD，
 `DISTRIB_REVISION 2026-10-14-37a89d4a3b`（含 `CONFIG_PACKAGE_ppp-multilink=y`）。
 
+## 当前状态
+
+2026 年 12 月合并的 ppp 2.5.5 已在 `pppd/main.c` 调用 `tdb_close(pppdb)` 后清空
+`pppdb`。本树已移除重复的 514 补丁。下文保留 2.5.4 的故障与回移记录。
+
 ## 症状
 
 PPPoE 拨号本身完全正常 —— LCP/IPCP 协商成功，CHAP 通过，`pppoe-wan` 拿到公网地址；

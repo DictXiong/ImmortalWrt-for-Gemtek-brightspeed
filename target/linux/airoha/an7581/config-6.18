@@ -218,12 +218,18 @@ CONFIG_MUTEX_SPIN_ON_OWNER=y
 CONFIG_NEED_DMA_MAP_STATE=y
 CONFIG_NEED_SG_DMA_LENGTH=y
 CONFIG_NET_AIROHA=y
-# CONFIG_AIROHA_PON_COMPAT is not set by default here; the an7581 subtarget is
-# shared by PON and non-PON boards, and only the xPON boards need the legacy
-# FE/QDMA exports plus the PPE multicast provider. Select it from the PON
-# device seed configs (e.g. xg2010g) instead of enabling it target-wide.
-# CONFIG_AIROHA_PON_COMPAT is not set
+# --- Airoha PPE2 + QDMA + ETH (all AN7581 boards share this subtarget) ---
+# PPE2 = hardware flowtable NAT/routing offload @ 0x1FB50000
+# QDMA = hardware DMA queues (PPE2 dependency, ioremap 0x1FB54000)
+# ETH  = GDM ethernet MACs (GDM1/GDM2/GDM4, ioremap via xpon_mac)
+# PON_COMPAT = legacy FE/QDMA exports + PPE multicast provider (PON boards only)
+CONFIG_AIROHA_ETH=y
+CONFIG_AIROHA_PPE=y
+CONFIG_AIROHA_QDMA=y
+CONFIG_AIROHA_PON_COMPAT=y
 CONFIG_NET_AIROHA_FLOW_STATS=y
+CONFIG_NET_FLOW_OFFLOAD=y
+CONFIG_NET_ACT_FLOW=y
 CONFIG_NET_AIROHA_NPU=y
 # --- Bridge flowtable offload (bridged PPPoE / L2B into the Airoha PPE) ---
 # The generic config ships these off (its defaults are the most conservative
@@ -267,6 +273,7 @@ CONFIG_NO_HZ_IDLE=y
 CONFIG_NR_CPUS=4
 CONFIG_NVMEM=y
 # CONFIG_NVMEM_AIROHA_EFUSE is not set
+CONFIG_NVMEM_AIROHA_SMC_EFUSES=y
 CONFIG_NVMEM_BLOCK=y
 CONFIG_NVMEM_LAYOUTS=y
 CONFIG_NVMEM_LAYOUT_ASCII_ENV=y
@@ -312,8 +319,8 @@ CONFIG_PHYLINK=y
 CONFIG_PHYS_ADDR_T_64BIT=y
 # CONFIG_PHY_AIROHA_AN7583_PCIE is not set
 # CONFIG_PHY_AIROHA_AN7583_USB is not set
-CONFIG_PHY_AIROHA_PCIE=y
-CONFIG_PHY_AIROHA_USB=y
+CONFIG_PHY_AIROHA_AN7581_PCIE=y
+CONFIG_PHY_AIROHA_AN7581_USB=y
 CONFIG_PHY_PACKAGE=y
 CONFIG_PINCTRL=y
 CONFIG_PINCTRL_AIROHA=y
@@ -398,6 +405,7 @@ CONFIG_VDSO_GETRANDOM=y
 CONFIG_VMAP_STACK=y
 CONFIG_WANT_DEV_COREDUMP=y
 CONFIG_WATCHDOG_CORE=y
+CONFIG_WATCHDOG_SYSFS=y
 # CONFIG_WLAN is not set
 # CONFIG_WQ_POWER_EFFICIENT_DEFAULT is not set
 CONFIG_XPS=y

@@ -40,11 +40,11 @@ elif args[0]!='commit': sys.exit(5)
 ''')
         tool.chmod(0o755)
 
-    def run_script(self, source, replacements=()):
+    def run_script(self, source, replacements=(), **environment):
         text = source.read_text().replace('/lib/functions/system.sh', str(self.root / 'system.sh'))
         for old, new in replacements: text = text.replace(old, str(new))
         script = self.root / 'script.sh'; script.write_text(text)
-        result = subprocess.run(['/bin/sh', str(script)], env={**os.environ, 'PATH':str(self.root / 'bin') + ':' + os.environ['PATH']}, text=True, capture_output=True)
+        result = subprocess.run(['/bin/sh', str(script)], env={**os.environ, **environment, 'PATH':str(self.root / 'bin') + ':' + os.environ['PATH']}, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_ui_default_preserves_installed_theme_and_language(self):
@@ -86,10 +86,57 @@ elif args[0]!='commit': sys.exit(5)
 
     def test_full_marker_skips_upstream_wifi_rewrites(self):
         marker = self.root / 'full'; marker.write_text('XR1710G Full\n')
-        # The absent upstream helper libraries make any continuation fail.
-        for source in (BOARD / 'board.d/03_wifi_defaults', BOARD / 'uci-defaults/03_wireless'):
+        defaults = FIREWALL.with_name('17-xr1710g-wifi-defaults')
+        before = {'wireless.radio1.channel': '149', 'wireless.radio2.channel': '69',
+                  'wireless.radio1.disabled': '1', 'wireless.radio2.country': 'JP'}
+        self.state.write_text(json.dumps(before))
+        # No upstream helper libraries are available after the Full guard.
+        for source in (BOARD / 'board.d/03_wifi_defaults', BOARD / 'uci-defaults/03_wireless', defaults):
             self.run_script(source, [('/etc/xr1710g-full', marker)])
-        self.assertEqual(self.state.read_text(), '{}')
+        self.assertEqual(json.loads(self.state.read_text()), before)
+
+    def test_wifi_hotplug_skips_full_and_other_boards_before_reload(self):
+        hotplug = FIREWALL.parents[1] / 'hotplug.d/ieee80211/20-xr1710g-wifi-defaults'
+        board = self.root / 'board_name'
+        marker = self.root / 'full'
+        defaults = self.root / 'wifi-defaults'
+        for script in (defaults, self.root / 'bin/ubus'):
+            script.write_text('#!/bin/sh\nuci set "test.called=1"\n')
+            script.chmod(0o755)
+        for name, full in (('gemtek,xr1710g', True), ('gemtek,xr1710g-ubi', False), ('gemtek,w1701k-ubi', False)):
+            with self.subTest(board=name, full=full):
+                board.write_text(name + '\n')
+                if full:
+                    marker.touch()
+                else:
+                    marker.unlink(missing_ok=True)
+                self.run_script(hotplug, [('/etc/xr1710g-full', marker), ('/tmp/sysinfo/board_name', board),
+                                         ('/etc/uci-defaults/17-xr1710g-wifi-defaults', defaults)], ACTION='add')
+                self.assertTrue(defaults.exists())
+                self.assertEqual(json.loads(self.state.read_text()), {})
+
+    def test_full_ignores_naoki_ap_marker_and_preserves_firewall_disable(self):
+        marker = self.root / 'full'; marker.touch()
+        variant = self.root / 'variant'; variant.write_text('ap\n')
+        board = self.root / 'board_name'; board.write_text('gemtek,xr1710g\n')
+        firewall = self.root / 'firewall'
+        firewall.write_text('#!/bin/sh\nif [ "$1" = enabled ]; then exit "$DISABLED"; fi\nuci set "test.called=$1"\n')
+        firewall.chmod(0o755)
+        for name in ('logger', 'lock'):
+            stub = self.root / 'bin' / name
+            stub.write_text('#!/bin/sh\nexit 0\n')
+            stub.chmod(0o755)
+        paths = [('/etc/xr1710g-full', marker), ('/usr/share/naoki66-firmware/variant', variant),
+                 ('/tmp/sysinfo/board_name', board), ('/etc/init.d/firewall', firewall),
+                 ('/var/run', self.root), ('sleep 2', ':')]
+        self.run_script(FIREWALL, paths)
+        self.assertEqual(json.loads(self.state.read_text()), {'firewall.@defaults[0].flow_offloading': '1',
+                                                             'firewall.@defaults[0].flow_offloading_hw': '1'})
+        for disabled in ('1', '0'):
+            self.state.write_text('{}')
+            self.run_script(BOARD / 'hotplug.d/net/99-ppe-reload', paths,
+                            ACTION='add', DEVICE='phy0-ap0', DISABLED=disabled)
+            self.assertEqual(json.loads(self.state.read_text()), {} if disabled == '1' else {'test.called': 'reload'})
 
     def test_registered_network_is_not_reinterpreted(self):
         marker = self.root / 'identity.json'; marker.write_text('{}')
@@ -179,6 +226,13 @@ elif args[0]!='commit': sys.exit(5)
         with self.assertRaisesRegex(ValueError, 'requested device and layout'):
             policy.config(w1701k, 'ubi')
         complete = w1701k.read_text()
+        self.assertIn('# CONFIG_PACKAGE_ustp is not set', complete.splitlines())
+        w1701k.write_text(complete + 'CONFIG_PACKAGE_ustp=y\n')
+        with self.assertRaisesRegex(ValueError, 'ustp'):
+            policy.config(w1701k, 'ubi', device='w1701k')
+        w1701k.write_text(complete + 'CONFIG_BRIDGER_CLIENT_BRIDGE=y\n')
+        with self.assertRaisesRegex(ValueError, 'bridger client MAC translation'):
+            policy.config(w1701k, 'ubi', device='w1701k')
         for package in ('luci-theme-maofan', 'luci-app-maofan', 'maofan-data', 'maofan-stun',
                         'luci-theme-glass', 'kmod-tcp-bbr'):
             with self.subTest(package=package):

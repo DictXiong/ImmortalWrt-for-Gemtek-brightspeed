@@ -23,13 +23,19 @@
 
 	npu_txbufid: npu-txbufid@90c00000 {
 		no-map;
-		reg = <0x0 0x90c00000 0x0 0x6800>;
+		reg = <0x0 0x90c00000 0x0 0x10000>;
 	};
 
-	npu_ba: npu-ba@90c06800 {
+	npu_ba: npu-ba@90c10000 {
 		no-map;
-		reg = <0x0 0x90c06800 0x0 0x200000>;
+		reg = <0x0 0x90c10000 0x0 0x200000>;
 	};
+};
+
+&npu_dma {
+	/* mt76 allocates its NPU rings, HW-RRO ba_bitmap/addr_elem/msdu_pg/session
+	 * buffers and TXD buffers from here. (~10.7 MiB with MT7996). */
+	size = <0x0 0x1000000>;
 };
 
 &npu {

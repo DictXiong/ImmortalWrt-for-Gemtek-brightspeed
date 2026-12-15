@@ -5,8 +5,8 @@
 """Host check for a prepared mt76/mt7996 source directory, using CC_FOR_BUILD.
 
 Run after package/kernel/mt76/prepare with the patched mt7996 directory as
-the argument. This exercises the actual event handler with a minimal driver
-stub. It does not emulate firmware, concurrency or station lifetimes.
+the argument. Exercise the event handler, poll schedule and link byte
+accounting with host stubs. Firmware and concurrency are not emulated.
 """
 
 import argparse
@@ -43,24 +43,63 @@ typedef uint64_t u64;
 #define ktime_get() 1234567
 #define ktime_to_ms(t) (t)
 #define is_mt7996(m) true
-#define mt76_npu_device_active(m) (*(m))
-#define mt7996_mcu_update_tx_gi(a, b) 0
-#define dev_err(...) abort()
+#define mt76_npu_device_active(m) ((m)->active)
+#define mtk_wed_device_active(p) (*(p))
+#define mt7996_mcu_update_tx_rate(...) abort()
+#define mt7996_mcu_rx_airtime(...) abort()
+#define smp_load_acquire(p) (*(p))
+#define time_before(a, b) ((long)((a) - (b)) < 0)
+#define HZ 100
+#define BIT_ULL(n) (1ULL << (n))
+#define BIT(n) (1UL << (n))
+#define IEEE80211_MLD_MAX_NUM_LINKS 16
+#define for_each_set_bit(i, links, n) \
+	for ((i) = 0; (i) < (n); (i)++) if (*(links) & BIT(i))
+#define mt7996_sta_link_protected(dev, sta, i) ((sta)->link[i])
+enum { NL80211_STA_INFO_TX_BYTES64, NL80211_STA_INFO_RX_BYTES64 };
+enum { MT_BAND0, MT_BAND1, MT_BAND2, __MT_MAX_BAND };
+static unsigned long jiffies;
+static int requests;
+static bool fail_poll;
 #define mt76_wcid_ptr(d, i) ((i) < 64 ? &(d)->clients[i].wcid : NULL)
 
-enum { UNI_ALL_STA_TXRX_RATE, UNI_ALL_STA_TXRX_ADM_STAT, UNI_ALL_STA_TXRX_MSDU_COUNT };
+enum { UNI_ALL_STA_TXRX_RATE, UNI_ALL_STA_TXRX_ADM_STAT, UNI_ALL_STA_TXRX_MSDU_COUNT,
+       UNI_ALL_STA_TXRX_AIR_TIME };
 struct mt7996_mcu_rxd { u8 header[36]; };
 struct all_sta_trx_rate { __le16 wlan_idx; };
 struct mt76_wcid {
 	bool sta;
 	struct { u64 tx_bytes, rx_bytes; u32 tx_packets, rx_packets; } stats;
 };
-struct mt7996_sta_link { struct mt76_wcid wcid; bool adm_valid; };
+struct mt7996_sta_link {
+	struct mt76_wcid wcid;
+	bool adm_valid;
+	u64 tx_bytes_last, rx_bytes_last, tx_bytes_base, rx_bytes_base;
+};
+struct mt7996_sta {
+	unsigned int deflink_id, tx_failed_base, tx_retries_base, tx_failed_last, tx_retries_last;
+	struct mt7996_sta_link *link[IEEE80211_MLD_MAX_NUM_LINKS];
+};
+struct ieee80211_sta { unsigned int valid_links; struct mt7996_sta *drv_priv; };
+struct mt76_phy { unsigned int num_sta; };
 struct mt7996_dev {
-	bool mt76;
-	struct { unsigned replies; u64 sample_ms; } npu_sta;
+	struct {
+		bool active;
+		struct { bool wed; } mmio;
+		struct mt76_phy *phys[__MT_MAX_BAND];
+	} mt76;
+	struct { unsigned requests, replies; u64 sample_ms; bool disabled; unsigned long next; } npu_sta;
 	struct mt7996_sta_link clients[64];
 };
+struct mt7996_phy { struct mt7996_dev *dev; };
+
+static int mt7996_mcu_get_all_sta_info(struct mt7996_phy *phy, u16 tag)
+{
+	assert(phy && tag == UNI_ALL_STA_TXRX_ADM_STAT);
+	requests++;
+	return fail_poll ? -1 : 0;
+}
+
 struct sk_buff { u8 *data; unsigned len; };
 
 static void skb_pull(struct sk_buff *skb, unsigned size)
@@ -106,11 +145,81 @@ static void event(struct mt7996_dev *dev, unsigned len, unsigned count, unsigned
 	free(raw);
 }
 
+static void test_poll(void)
+{
+	struct mt7996_dev dev = { .mt76.active = true };
+	struct mt7996_phy phy = { .dev = &dev };
+	struct mt76_phy idle = {0}, busy = { .num_sta = 1 };
+
+	dev.mt76.phys[0] = &idle;
+	mt7996_mac_adm_request(&phy);
+	assert(requests == 0);
+	dev.mt76.phys[2] = &busy;
+	mt7996_mac_adm_request(&phy);
+	assert(requests == 1 && dev.npu_sta.requests == 1);
+	jiffies = HZ / 2 - 1;
+	mt7996_mac_adm_request(&phy);
+	assert(requests == 1);
+	jiffies++;
+	dev.npu_sta.disabled = true;
+	mt7996_mac_adm_request(&phy);
+	assert(requests == 1);
+	dev.npu_sta.disabled = false;
+	fail_poll = true;
+	mt7996_mac_adm_request(&phy);
+	assert(requests == 2 && dev.npu_sta.requests == 1);
+	fail_poll = false;
+	dev.mt76.mmio.wed = true;
+	mt7996_mac_adm_request(&phy);
+	assert(requests == 3 && dev.npu_sta.requests == 1);
+}
+
+static void test_link_bytes(void)
+{
+	struct mt7996_dev dev = { .mt76.active = true };
+	struct mt7996_sta_link *link = &dev.clients[1];
+	struct mt7996_sta peer = { .link[1] = link };
+	struct ieee80211_sta sta = { .drv_priv = &peer, .valid_links = BIT(1) };
+	u64 tx = 0, rx = 0, filled = 0;
+
+	link->wcid.sta = true;
+	mt7996_sta_bytes_init(link);
+	mt7996_npu_sta_bytes(&dev, link, &filled, &tx, &rx);
+	assert(!filled);
+	event(&dev, 1312, 1, 1316);
+	event(&dev, 1312, 1, 1316);
+	mt7996_npu_sta_bytes(&dev, link, &filled, &tx, &rx);
+	assert(filled == 3 && tx == 0xfffffff0ULL - 2 + 19 - 5 && rx == 100);
+	mt7996_mac_sta_links_stats_reset(&dev, &sta, BIT(1));
+	assert(!link->tx_bytes_base && !link->rx_bytes_base);
+	/* mac80211 already charged the removed link's last reported bytes.
+	 * When the retained link returns, publish just the later deltas.
+	 */
+	sta.valid_links = 0;
+	mt7996_mac_sta_links_stats_reset(&dev, &sta, BIT(1));
+	assert(link->tx_bytes_base == tx && link->rx_bytes_base == rx);
+	event(&dev, 1312, 1, 1316);
+	mt7996_npu_sta_bytes(&dev, link, &filled, &tx, &rx);
+	assert(tx == 0xfffffff0ULL - 2 + 19 - 5 && rx == 100);
+	dev.npu_sta.disabled = true;
+	filled = 0;
+	mt7996_npu_sta_bytes(&dev, link, &filled, &tx, &rx);
+	assert(!filled);
+
+	dev.npu_sta.disabled = false;
+	mt7996_sta_bytes_init(link);
+	assert(!link->adm_valid && !link->tx_bytes_base && !link->rx_bytes_base);
+	assert(!link->tx_bytes_last && !link->rx_bytes_last);
+	event(&dev, 1312, 1, 1316);
+	mt7996_npu_sta_bytes(&dev, link, &filled, &tx, &rx);
+	assert(filled == 3 && !tx && !rx);
+}
+
 int main(void)
 {
-	struct mt7996_dev dev = { .mt76 = true };
-	assert(sizeof(struct mt7996_sta_adm) == 36);
-	assert(sizeof(struct mt7996_sta_adm_v2) == 52);
+	struct mt7996_dev dev = { .mt76.active = true };
+	assert(sizeof(struct all_sta_adm_stat) == 36);
+	assert(sizeof(struct all_sta_adm_stat_ext) == 52);
 	assert(sizeof(struct mt7996_mcu_all_sta_info_event) == 16);
 	for (unsigned i = 1; i <= 40; i++)
 		dev.clients[i].wcid.sta = i != 3;
@@ -168,10 +277,19 @@ int main(void)
 	assert(dev.clients[2].wcid.stats.rx_bytes == 500);
 
 	/* A WED-style V1 report must not affect the NPU clock. */
-	dev.mt76 = false;
+	dev.mt76.active = false;
 	event(&dev, 1452, 1, 1456);
 	assert(dev.clients[1].wcid.stats.rx_bytes == 200);
 	assert(dev.npu_sta.replies == 6 && !dev.npu_sta.sample_ms);
+	/* Extended WED keeps raw TX bytes and bypasses WCID warmup. */
+	dev.mt76.active = true;
+	dev.mt76.mmio.wed = true;
+	u64 tx = dev.clients[1].wcid.stats.tx_bytes;
+	event(&dev, 1312, 1, 1316);
+	assert(dev.clients[1].wcid.stats.tx_bytes == tx + 0xfffffff0ULL + 19 + 3);
+	assert(dev.npu_sta.replies == 6 && !dev.npu_sta.sample_ms);
+	test_poll();
+	test_link_bytes();
 	return 0;
 }
 '''
@@ -184,10 +302,22 @@ def main():
     args = parser.parse_args()
     header = (args.mt7996 / 'mcu.h').read_text()
     code = (args.mt7996 / 'mcu.c').read_text()
-    begin = header.index('struct mt7996_sta_adm {')
+    begin = header.index('struct all_sta_adm_stat {')
     end = header.index('struct mt7996_mcu_wed_rro_event {', begin)
     types = header[begin:end]
-    begin = code.index('#define MT7996_ADM_LEN_V1')
+    def function(unit, signature):
+        text = (args.mt7996 / unit).read_text()
+        start = text.index(signature)
+        return text[start:text.index('\n}\n', start) + 3]
+
+    helpers = ''.join([
+        function('mt7996.h', 'static inline bool mt7996_npu_sta_active('),
+        function('mac.c', 'static void mt7996_mac_adm_request('),
+        function('main.c', 'static void mt7996_sta_bytes_init('),
+        function('main.c', 'static void\nmt7996_mac_sta_links_stats_reset('),
+        function('main.c', 'static void\nmt7996_npu_sta_bytes('),
+    ])
+    begin = code.index('static u32\nmt7996_mcu_adm_stat_size(')
     end = code.index('\n}\n', code.index('mt7996_mcu_rx_all_sta_info_event(', begin)) + 3
     cc = shlex.split(os.environ.get('CC_FOR_BUILD', 'cc'))
     if args.sanitize:
@@ -195,9 +325,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='mt7996-adm-') as directory:
         program = Path(directory) / 'check'
         subprocess.run([*cc, '-std=gnu11', '-O1', '-g', '-x', 'c', '-', '-o', program],
-                       input=STUB + types + code[begin:end] + TEST, text=True, check=True)
+                       input=STUB + types + helpers + code[begin:end] + TEST, text=True, check=True)
         subprocess.run([program], check=True)
-    print('PASS MT7996 ADM V1/V2, station stride, 64-bit totals, errors and batch clock')
+    print('PASS MT7996 ADM V1/V2, 64-bit totals, errors, batch clock, polling and link reuse')
 
 
 if __name__ == '__main__':

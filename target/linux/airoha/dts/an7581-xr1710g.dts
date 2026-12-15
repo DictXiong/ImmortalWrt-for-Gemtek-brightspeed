@@ -21,7 +21,7 @@
 	};
 	chosen {
 		rootdisk = <&ubi_rootfs>;
-		bootargs = "console=ttyS0,115200 earlycon ubi.block=0,fit root=/dev/fit0 rootwait rdinit=/sbin/init";
+		bootargs = "console=ttyS0,115200 earlycon ubi.block=0,fit root=/dev/fit0 rootwait";
 		stdout-path = "serial0:115200n8";
 	};
 	memory@80000000 {
@@ -227,6 +227,7 @@
 		reg = <0x2e>;
 	};
 };
+
 &pcie0 {
 	status = "okay";
 
@@ -293,6 +294,7 @@
 
 &pcie2 {
 	status = "okay";
+	phys = <&usb1_phy PHY_TYPE_USB3>;
 	max-link-speed = <2>;
 	airoha,wait-for-pcie0-perst;
 	airoha,scu = <&scuclk>;

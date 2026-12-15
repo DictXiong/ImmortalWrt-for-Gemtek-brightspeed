@@ -13,6 +13,10 @@ terminals enter zsh; the account shell remains `/bin/ash`, so remote commands,
 failsafe and package removal retain the normal shell. These defaults work before
 wrtix enrollment and carry no authentication material.
 
+The fwtool metadata field `firmware_variant` records the factory default role.
+AP images use `ap` and gateway images use `router`. This marker describes the
+image even when an upgrade keeps a different running network configuration.
+
 Both roles include `umdns` for mDNS discovery, with logical-network IPv4 source
 selection, and `arp-scan` with its MAC vendor database for on-demand LAN
 diagnostics. `arp-scan` does not run a background service. These packages are

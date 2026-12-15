@@ -138,7 +138,47 @@ PARTITIONS = {
 }
 
 
-def check_tree(blob, layout, *, device='xr1710g'):
+def check_ethernet(nodes, factory_cells, device, partition_layout):
+    def enabled(node):
+        return node.get('status', b'okay\0') in {b'okay\0', b'ok\0'}
+
+    def references(value, target):
+        phandle = target.get('phandle', b'')
+        return (len(phandle) == 4 and u32(phandle) not in (0, 0xffffffff) and
+                value == phandle and
+                sum(props.get('phandle') == phandle for props in nodes.values()) == 1)
+
+    # The shared pon_pcs SerDes drives the copper PHY on GDM2. Only the
+    # optical MAC and special xPON data/compatibility paths must be off.
+    require(all('airoha,pon-compat' not in props and 'airoha,pon-data-path' not in props and
+                ('airoha,an7581-xpon-mac' not in strings(props.get('compatible', b'\0')) or
+                 props.get('status') == b'disabled\0')
+                for props in nodes.values()), 'unexpected PON data or compatibility path')
+    eth = '/soc/ethernet@1fb50000'
+    controller = nodes.get(eth, {})
+    npu = nodes.get('/soc/npu@1e900000', {})
+    require(enabled(controller) and enabled(npu) and references(controller.get('airoha,npu'), npu) and
+            strings(npu.get('firmware-name', b'\0')) ==
+            ['airoha/en7581_MT7996_npu_rv32.bin', 'airoha/en7581_MT7996_npu_data.bin'],
+            'Ethernet does not select the enabled MT7996 NPU')
+    lan, wan = ((0x86, 0x6c) if partition_layout == 'ubi' else (0x6000, 0x5000))
+    gdm2 = (lan, 5) if device == 'w1701k' else (wan, 0)
+    for index, (offset, increment) in {1: (lan, 4), 2: gdm2, 4: (lan, 0)}.items():
+        port = nodes.get(f'{eth}/ethernet@{index}', {})
+        mac = factory_cells[offset]
+        cells = port.get('nvmem-cells', b'')
+        require(enabled(port) and port.get('nvmem-cell-names') == b'mac-address\0' and
+                len(cells) == 8 and references(cells[:4], mac) and
+                u32(cells[4:]) == increment, f'GDM{index} MAC does not reference the expected factory cell')
+        if index == 1:
+            continue
+        pcs = nodes.get('/soc/pcs@1fa08000' if index == 2 else '/soc/pcs@1fa09000', {})
+        mode = b'2500base-x\0' if device == 'w1701k' else b'usxgmii\0'
+        require(enabled(pcs) and references(port.get('pcs-handle'), pcs) and port.get('phy-mode') == mode,
+                f'GDM{index} copper PHY mode or SerDes binding mismatch')
+
+
+def check_tree(blob, layout, *, device='xr1710g', current=False):
     _, nodes = fdt(blob)
     expected_board = 'gemtek,' + device + ('-ubi' if layout == 'ubi' else '')
     partition_layout = 'w1701k-ubi' if device == 'w1701k' else layout
@@ -170,17 +210,22 @@ def check_tree(blob, layout, *, device='xr1710g'):
                  if nodes[path].get('volname') == b'factory\0']
     require(len(factories) == 1, 'factory calibration volume missing or duplicated')
     cells = []
+    factory_cells = {}
     for path in child_paths(nodes, factories[0] + '/nvmem-layout'):
         reg = nodes[path].get('reg', b'')
         if len(reg) == 8:
             cells.append(tuple(struct.unpack('>II', reg)))
+            factory_cells[cells[-1][0]] = nodes[path]
     expected_cells = ({(0, 0x1e00), (0x5000, 6), (0x6000, 6)} if partition_layout != 'ubi'
                       else {(0x5000, 0x1e00), (0x6c, 0x11), (0x86, 0x11)})
-    require(set(cells) == expected_cells, 'factory EEPROM/MAC cell offsets do not match the selected layout format')
+    require(len(cells) == len(expected_cells) and set(cells) == expected_cells,
+            'factory EEPROM/MAC cell offsets do not match the selected layout format')
+    check_ethernet(nodes, factory_cells, device, partition_layout)
     i2c = '/soc/i2c0@1fbf8000'
     controller = nodes.get(i2c, {})
-    require('mediatek,mt7621-i2c' in strings(controller.get('compatible', b'\0')),
-            'I2C0 does not select the supported i2c-mt7621 driver')
+    binding = strings(controller.get('compatible', b'\0'))
+    require(binding == ['airoha,an7581-i2c'] or (not current and binding == ['mediatek,mt7621-i2c']),
+            'I2C0 does not select the supported i2c-mt7621 driver binding')
     require(controller.get('reg') == struct.pack('>4I', 0, 0x1fbf8000, 0, 0x100),
             'I2C0 register window does not match the board controller')
     monitors = [path for path in child_paths(nodes, i2c)
@@ -192,7 +237,7 @@ def check_tree(blob, layout, *, device='xr1710g'):
             'I2C0 NCT7802 monitor or its controller is disabled')
     return {'compatible': compatible, 'partitions': [{'name': name, 'offset': offset, 'size': size, 'read_only': ro}
             for name, offset, size, ro in actual], 'rootdisk_volume': 'fit', 'factory_cell_format': partition_layout,
-            'i2c_hwmon': {'controller': i2c, 'compatible': 'mediatek,mt7621-i2c',
+            'i2c_hwmon': {'controller': i2c, 'compatible': binding[0],
                           'monitor': monitors[0], 'address': 0x2e},
             'cpu_dvfs_provider': False, 'dtb_sha256': hashlib.sha256(blob).hexdigest()}
 
@@ -222,6 +267,9 @@ def check_image(blob, layout, rootfs_sink=None, *, device='xr1710g', role=None):
                 re.fullmatch(rb'[0-9a-f]{64}\x00', image_id or b'') is not None,
                 'FIT boot recovery handshake is malformed')
     if role is not None:
+        variants = {'ap': 'ap', 'gateway': 'router'}
+        require(role in variants and metadata.get('firmware_variant') == variants[role],
+                'metadata firmware_variant does not match the selected role')
         supported = (device, layout) in {('xr1710g', 'legacy'), ('w1701k', 'ubi')}
         require(recovery == supported,
                 'FIT boot recovery support differs from the device and layout policy')
@@ -267,7 +315,7 @@ def check_image(blob, layout, rootfs_sink=None, *, device='xr1710g', role=None):
                           for name in (kernel, selected_fdt, selected_root))
         require(string(image_id) == hashlib.sha256(digests.encode('ascii')).hexdigest(),
                 'FIT boot recovery image ID does not match its payloads')
-    tree = check_tree(payloads[selected_fdt], layout, device=device)
+    tree = check_tree(payloads[selected_fdt], layout, device=device, current=role is not None)
     if rootfs_sink is not None:
         rootfs_sink['payload'] = payloads[selected_root]
     return {'schema_version': 1, 'passed': True, 'layout': layout,
@@ -322,7 +370,7 @@ def main():
     parser.add_argument('--image', type=Path, required=True)
     parser.add_argument('--device', choices=['xr1710g', 'w1701k'], default='xr1710g')
     parser.add_argument('--layout', choices=['legacy', 'ubi'], required=True)
-    parser.add_argument('--role', choices=['ap', 'gateway'], help='verify the FIT and rootfs boot recovery policy')
+    parser.add_argument('--role', choices=['ap', 'gateway'], help='verify the firmware variant and the FIT and rootfs boot recovery policy')
     parser.add_argument('--rootfs', type=Path, help='optional assembled rootfs for ELF module consistency checks')
     parser.add_argument('--kernel-release')
     parser.add_argument('--fwtool', type=Path, help='optional executable for independent read-only metadata extraction')

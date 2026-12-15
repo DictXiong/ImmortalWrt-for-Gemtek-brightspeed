@@ -7,8 +7,8 @@ connect to a router or modify an image.
 
 ```sh
 python3 scripts/dicttech/check-image.py \
-  --layout legacy --image /build/xr1710g-sysupgrade.itb \
-  --rootfs /build/root-airoha --kernel-release 6.18.60 \
+  --device xr1710g --layout legacy --role ap --image /build/xr1710g-sysupgrade.itb \
+  --rootfs /build/root-airoha --kernel-release 6.18.66 \
   --output /build/image-check.json
 ```
 
@@ -26,7 +26,10 @@ ordinary `sysupgrade -T` check without forcing compatibility.
 The gate verifies:
 
 - OpenWrt fwtool metadata CRC, compatibility version, board and supported-device
-  list. Legacy is `gemtek,xr1710g`/1.0; UBI is `gemtek,xr1710g-ubi`/2.0.
+  list. The XR1710G layouts are `gemtek,xr1710g`/1.0 and
+  `gemtek,xr1710g-ubi`/2.0. W1701K uses `gemtek,w1701k-ubi`/2.0 and its own
+  partition and calibration checks. The Full build always supplies `--role`
+  and requires `firmware_variant` to match (`ap` for AP and `router` for gateway).
 - Every FIT image payload hash, including external payload positions, and the
   default kernel, rootfs and DTB references.
 - The actual DTB's primary compatible, exact partition offsets/sizes/read-only
@@ -34,12 +37,12 @@ The gate verifies:
 - The factory EEPROM/MAC offsets: legacy uses its repacked calibration volume;
   the OpenWrt U-Boot layout uses the complete DSD format. They are not
   interchangeable.
-- The compiled I2C0 node uses the supported `mediatek,mt7621-i2c` binding and
-  enables the NCT7802 fan/temperature monitor at address `0x2e`. The legacy
-  board must inherit this binding from the SoC DTS; the unsupported vendor
-  override leaves the bus unbound. This image check establishes the device-tree
-  contract; runtime fan feedback and driver probing still require a hardware
-  check.
+- Current Full images select `airoha,an7581-i2c` and enable the NCT7802
+  monitor at `0x2e`. Older images with `mediatek,mt7621-i2c` can still be
+  inspected without a role. Fan feedback and driver probing require hardware.
+- Both GDM ports must reference the correct factory MAC cells and copper
+  SerDes. W1701K uses the shared `pon_pcs` for its second 2.5G copper port.
+  The optical MAC and PON data and compatibility paths must stay off.
 - The compiled AN7581 DT has no retired CPU DVFS provider, direct-PLL flag or
   CPU OPP binding. The Full package/rootfs checks also reject `cpufreq` and its
   obsolete boot scripts/configuration. This preserves the upstream fixed-clock

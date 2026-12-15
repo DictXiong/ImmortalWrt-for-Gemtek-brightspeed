@@ -380,6 +380,15 @@ def check_unprovisioned(rootfs, source_root, role=None):
     actual_role = role_file.read_text().strip()
     require(actual_role in ('gateway', 'ap') and (role is None or actual_role == role),
             'network role marker differs from selected role')
+    # Full ships the original accelerator for opt-in use. Client-side MAC
+    # translation is a separate upstream feature and does not implement WISP.
+    mat = rootfs / 'lib/bpf/bridger-mat-bpf.o'
+    require(not mat.exists() and not mat.is_symlink(), 'unexpected bridger client MAC translation')
+    require(regular(rootfs / 'lib/bpf/bridger-bpf.o'), 'bridger BPF program missing')
+    bridger = rootfs / 'etc/config/bridger'
+    require(regular(bridger) and
+            re.findall(r"^\s*option\s+enabled\s+(\S+)", bridger.read_text(), re.M) == ["'0'"],
+            'bridger must remain opt-in')
     directory = rootfs / 'etc/wrtix'
     require(directory.is_dir() and not directory.is_symlink() and directory.stat().st_mode & 0o777 == 0o700,
             'private deployment directory must be regular 0700')

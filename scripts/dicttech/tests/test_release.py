@@ -16,6 +16,27 @@ spec = importlib.util.spec_from_file_location('release', Path(__file__).resolve(
 r = importlib.util.module_from_spec(spec); spec.loader.exec_module(r)
 
 
+class ImageMetadataTests(unittest.TestCase):
+    def test_firmware_variant_follows_full_role(self):
+        root = Path(__file__).resolve().parents[3]
+        script = ('comma:=,\nempty:=\nspace:=$(empty) $(empty)\n'
+                  'include include/image-commands.mk\n'
+                  'show:\n\t@echo $(call metadata_json)\n')
+        for full, role_ap, naoki_ap, expected in [
+                ('y', 'y', '', 'ap'), ('y', '', 'y', 'router'),
+                ('', '', 'y', 'ap'), ('', 'y', '', 'router')]:
+            with self.subTest(full=full, role_ap=role_ap, naoki_ap=naoki_ap):
+                result = subprocess.run(
+                    ['make', '-s', '-f', '-', 'show', 'SUPPORTED_DEVICES=gemtek,xr1710g',
+                     f'CONFIG_PACKAGE_xr1710g-full={full}',
+                     f'CONFIG_XR1710G_DEFAULT_ROLE_AP={role_ap}',
+                     f'CONFIG_PACKAGE_naoki66-ap-defaults={naoki_ap}'],
+                    cwd=root, input=script, capture_output=True, text=True, check=True)
+                metadata = json.loads(result.stdout)
+                self.assertEqual(metadata['firmware_variant'], expected)
+                self.assertEqual(metadata['supported_devices'], ['gemtek,xr1710g'])
+
+
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
@@ -47,7 +68,7 @@ class ReleaseTests(unittest.TestCase):
 
     def artifact(self,role, *, manifest='kernel - 6.18~abi\nwrtix-agent - 1.0.0-r1\n',
                  config='CONFIG_PACKAGE_wrtix-agent=y\n', audit_role=None, audit_device=None, audit_recovery=None,
-                 device='xr1710g', update=None, extra=None):
+                 device='xr1710g', update=None, extra=None, variant=None):
         folder=self.inputs/(role if device=='xr1710g' else f'{device}-{role}');folder.mkdir(exist_ok=True)
         d={k:v for k,v in r.plan(self.repo).items() if k!='feed_text'}
         d.update(schema_version=r.ARTIFACT_SCHEMA, flavor='full',role=role,device=device,
@@ -73,6 +94,7 @@ class ReleaseTests(unittest.TestCase):
                  'audit/'+image.removesuffix('.itb')+'.audit.json':json.dumps({
                      'passed':True, 'layout':d['layout'], 'compatible':[audit_device or board],
                      'role': role, 'boot_recovery_rootfs_checked': True,
+                     'metadata': {'firmware_variant': variant or ('ap' if role == 'ap' else 'router')},
                      'boot_recovery': (device == 'w1701k' or d['layout'] == 'legacy') if audit_recovery is None else audit_recovery,
                      'image_sha256':hashlib.sha256(image_data).hexdigest()}).encode()}
         if extra:members.update(extra)
@@ -102,6 +124,11 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(receipt['role'],role);self.assertEqual(receipt['flavor'],'full')
             self.assertEqual(receipt['schema_version'],r.ARTIFACT_SCHEMA);r.source_check(directory,receipt)
         self.assertEqual(r.git(self.repo,'show-ref'),before)
+
+    def test_wrong_firmware_variant_is_rejected(self):
+        self.pair(variant='router')
+        with self.assertRaisesRegex(ValueError, 'Firmware variant'):
+            self.assemble()
 
     def test_gateway_without_recovery_is_rejected_on_a_supported_layout(self):
         self.artifact('gateway', audit_recovery=False)

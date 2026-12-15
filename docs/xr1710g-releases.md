@@ -11,6 +11,8 @@
 | `gateway` | WAN 为 DHCP 客户端，LAN `192.168.1.1` 提供 DHCP／NAT |
 | `ap` | 所有电口合入 LAN 网桥，自身为 DHCP 客户端，不提供 DHCP／RA 服务 |
 
+成品的 fwtool 元数据 `firmware_variant` 对应初始角色，`gateway` 写入 `router`，`ap` 写入 `ap`。构建时核对镜像标记、根文件系统默认角色和实际软件包清单，配对时再次核对审计记录。文件名仍使用 `gateway` 和 `ap`。
+
 正式版采用 XR1710G `legacy` 和 W1701K `ubi`。手动构建可以为 XR1710G 选择 `ubi`。分区布局必须匹配设备现状。升级保留 U-Boot、分区布局、校准数据和既有网络设置。默认角色适用于清空配置后的首次启动。
 
 `configs/xr1710g-release.json` 使用 schema 3，保存 `version` 与固定的 `upstream_base`。当前干净提交同时是发布控制器和两种角色的唯一源码；控制器校验上游基线已合入，拒绝脏源码及 `files/` overlay。正式版本与标签均使用北京时间的八位发布日期 `YYYYMMDD`。固件显示名还带源码短哈希。历史发布保留原有标签和附件名。

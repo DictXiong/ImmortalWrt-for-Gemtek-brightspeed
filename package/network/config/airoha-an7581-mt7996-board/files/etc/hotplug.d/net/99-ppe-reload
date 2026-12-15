@@ -1,5 +1,12 @@
 #!/bin/sh
 
+# Pure AP forwarding is maintained by bridger/TC, without firewall flowtables.
+if [ ! -f /etc/xr1710g-full ] &&
+   [ "$(cat /usr/share/naoki66-firmware/variant 2>/dev/null)" = 'ap' ] &&
+   [ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = 'gemtek,xr1710g' ]; then
+	exit 0
+fi
+
 case "$ACTION" in
 	ifup|add) ;;
 	*) exit 0 ;;
@@ -25,6 +32,7 @@ case "$dev_name" in
 
 			[ "$(cat "$pending_file" 2>/dev/null)" = "$token" ] || exit 0
 			[ -x /etc/init.d/firewall ] || exit 0
+			/etc/init.d/firewall enabled || exit 0
 
 			logger -t wifi-fix "Reload firewall for $dev_name"
 

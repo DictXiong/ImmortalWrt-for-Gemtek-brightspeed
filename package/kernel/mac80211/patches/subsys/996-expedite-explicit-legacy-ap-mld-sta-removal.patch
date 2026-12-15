@@ -10,9 +10,12 @@ points when explicitly deleting an authorized legacy peer from its own
 AP MLD. Keep the ordering of station withdrawal, TX queue handling and
 key teardown, and retain the normal synchronization for other callers.
 
+Keep the flush guard from 505. Use the same grace period before
+the bridge path notification from 612, without reordering either.
+
 --- a/net/mac80211/sta_info.c
 +++ b/net/mac80211/sta_info.c
-@@ -1426,9 +1426,17 @@
+@@ -1432,9 +1432,17 @@
  	return 0;
  }
  
@@ -31,16 +34,25 @@ key teardown, and retain the normal synchronization for other callers.
  {
  	struct ieee80211_local *local = sta->local;
  
-@@ -1522,7 +1530,7 @@
- 			 * on how the hardware offload works.
+@@ -1533,7 +1541,7 @@
  			 */
- 			if (local->ops->set_key) {
+ 			if (local->ops->set_key &&
+ 			    (local->ops->flush_sta || local->ops->flush)) {
 -				synchronize_net();
 +				sta_info_sync_net(expedite);
  				if (local->ops->flush_sta)
  					drv_flush_sta(local, sta->sdata, sta);
  				else
-@@ -1571,7 +1579,7 @@
+@@ -1546,7 +1554,7 @@
+ 			ieee80211_clear_fast_rx(sta);
+ 			if (sta->sdata->vif.type == NL80211_IFTYPE_AP ||
+ 			    sta->sdata->vif.type == NL80211_IFTYPE_AP_VLAN) {
+-				synchronize_net();
++				sta_info_sync_net(expedite);
+ 				netevent_bridge_path_change(sta->sdata->dev,
+ 							    sta->sta.addr);
+ 			}
+@@ -1592,7 +1600,7 @@
  int sta_info_move_state(struct sta_info *sta,
  			enum ieee80211_sta_state new_state)
  {
@@ -49,7 +61,7 @@ key teardown, and retain the normal synchronization for other callers.
  }
  
  static void sta_set_removal_sinfo(struct sta_info *sta,
-@@ -1589,7 +1597,8 @@
+@@ -1610,7 +1618,8 @@
  		sta_set_accumulated_removed_links_sinfo(sta, sinfo);
  }
  
@@ -59,7 +71,7 @@ key teardown, and retain the normal synchronization for other callers.
  {
  	struct ieee80211_local *local = sta->local;
  	struct ieee80211_sub_if_data *sdata = sta->sdata;
-@@ -1619,7 +1628,8 @@
+@@ -1640,7 +1649,8 @@
  	lockdep_assert_wiphy(local->hw.wiphy);
  
  	if (sta->sta_state == IEEE80211_STA_AUTHORIZED) {
@@ -69,7 +81,7 @@ key teardown, and retain the normal synchronization for other callers.
  		WARN_ON_ONCE(ret);
  	}
  
-@@ -1637,7 +1647,8 @@
+@@ -1658,7 +1668,8 @@
  	local->sta_generation++;
  
  	while (sta->sta_state > IEEE80211_STA_NONE) {
@@ -79,7 +91,7 @@ key teardown, and retain the normal synchronization for other callers.
  		if (ret) {
  			WARN_ON_ONCE(1);
  			break;
-@@ -1666,20 +1677,26 @@
+@@ -1687,18 +1698,24 @@
  	cleanup_single_sta(sta);
  }
  
@@ -93,23 +105,22 @@ key teardown, and retain the normal synchronization for other callers.
  		return err;
  
 -	synchronize_net();
-+	sta_info_sync_net(expedite);
- 
+-
 -	__sta_info_destroy_part2(sta, true);
++	sta_info_sync_net(expedite);
++
 +	__sta_info_destroy_part2(sta, true, expedite);
  
  	return 0;
- }
- 
++}
++
 +int __must_check __sta_info_destroy(struct sta_info *sta)
 +{
 +	return sta_info_destroy_sync(sta, false);
-+}
-+
+ }
+ 
  int sta_info_destroy_addr(struct ieee80211_sub_if_data *sdata, const u8 *addr)
- {
- 	struct sta_info *sta;
-@@ -1698,7 +1715,18 @@
+@@ -1719,7 +1736,18 @@
  	lockdep_assert_wiphy(sdata->local->hw.wiphy);
  
  	sta = sta_info_get_bss(sdata, addr);
@@ -129,7 +140,7 @@ key teardown, and retain the normal synchronization for other callers.
  }
  
  static void sta_info_cleanup(struct timer_list *t)
-@@ -1792,7 +1820,7 @@
+@@ -1813,7 +1841,7 @@
  		list_for_each_entry_safe(sta, tmp, &free_list, free_list) {
  			if (!sta->sta.support_p2p_ps)
  				support_p2p_ps = false;

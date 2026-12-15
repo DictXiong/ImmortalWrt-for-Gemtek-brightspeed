@@ -1,23 +1,25 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mt76
-PKG_RELEASE:=8
+PKG_RELEASE:=29
 
 PKG_LICENSE:=BSD-3-Clause-Clear
 PKG_LICENSE_FILES:=
 
 PKG_SOURCE_URL:=https://github.com/openwrt/mt76
 PKG_SOURCE_PROTO:=git
-PKG_SOURCE_DATE:=2026-10-28
-PKG_SOURCE_VERSION:=0936617dc529ff9da0385221d3fa6de732231177
-PKG_MIRROR_HASH:=3a3844097e66021f21f0ec8508cb740ef6536a2243f74c47fd5a898edb26839f
+PKG_SOURCE_DATE:=2026-12-09
+PKG_SOURCE_VERSION:=d51a5f8f10cf69823c7a7711f8b856d868edade4
+PKG_MIRROR_HASH:=5cced3f78fa963a9c3278a0eba8ddf5ec0332209abd507fdee2fc987c0af936f
 
 PKG_MAINTAINER:=Felix Fietkau <nbd@nbd.name>
 PKG_USE_NINJA:=0
 PKG_BUILD_PARALLEL:=1
 
 PKG_CONFIG_DEPENDS += \
+	CONFIG_PACKAGE_xr1710g-full \
 	CONFIG_PACKAGE_MT7996_NPU \
+	CONFIG_PACKAGE_MAC80211_DEBUGFS \
 	CONFIG_PACKAGE_kmod-mt76-usb \
 	CONFIG_PACKAGE_kmod-mt76x02-common \
 	CONFIG_PACKAGE_kmod-mt76x0-common \
@@ -320,6 +322,13 @@ define KernelPackage/mt7921e
   AUTOLOAD:=$(call AutoProbe,mt7921e)
 endef
 
+# Full keeps both HIFs, the original NPU band map and firmware PPDU limits.
+ifeq ($(CONFIG_PACKAGE_xr1710g-full),y)
+  MODPARAMS.mt7996e:=npu_single_hif=0 npu_tx_band_map=0 xr1710g_ppdu_cap=0
+else ifeq ($(CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_xr1710g),y)
+  MODPARAMS.mt7996e:=npu_single_hif=0
+endif
+
 define KernelPackage/mt7996e
   $(KernelPackage/mt76-default)
   TITLE:=MediaTek MT7996E wireless driver
@@ -432,6 +441,10 @@ NOSTDINC_FLAGS := \
 
 ifdef CONFIG_PACKAGE_MAC80211_MESH
   NOSTDINC_FLAGS += -DCONFIG_MAC80211_MESH
+endif
+
+ifdef CONFIG_PACKAGE_MAC80211_DEBUGFS
+  NOSTDINC_FLAGS += -DCONFIG_MAC80211_DEBUGFS=1
 endif
 
 ifdef CONFIG_PACKAGE_CFG80211_TESTMODE

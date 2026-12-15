@@ -1,0 +1,13 @@
+#!/bin/sh
+
+# Full leaves country, channels and radio activation to the operator.
+[ ! -f /etc/xr1710g-full ] || exit 0
+
+[ "${ACTION}" = "add" ] || exit 0
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "gemtek,xr1710g" ] || exit 0
+[ -x /etc/uci-defaults/17-xr1710g-wifi-defaults ] || exit 0
+
+if /etc/uci-defaults/17-xr1710g-wifi-defaults &&
+   ubus call network reload >/dev/null 2>&1; then
+	rm -f /etc/uci-defaults/17-xr1710g-wifi-defaults
+fi

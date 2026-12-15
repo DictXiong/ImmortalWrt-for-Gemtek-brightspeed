@@ -35,8 +35,15 @@ REQUIRED = {
 FORBIDDEN = {
     # The AN7581 baseline keeps the boot firmware clock after CPU DVFS faults.
     'cpufreq',
-    'airoha-pon-link-watchdog',
-    'acme-acmesh',
+    'airoha-pon-link-watchdog', 'kmod-airoha-xpon', 'airoha-ponctl',
+    'airoha-pond', 'airoha-pon-debug', 'luci-app-pon-status', 'luci-app-onu',
+    'kmod-airoha-pon-frontend', 'kmod-airoha-en7572', 'kmod-airoha-paged-bosa',
+    # Full initializes both roles itself and uses the pinned wrtix / wrtmesh sources.
+    'naoki66-ap-defaults', 'naoki66-proxy-preserve', 'ac-agent', 'luci-app-ac-agent',
+    'luci-app-naoki66-ota', 'luci-app-naoki66-netmode', 'luci-app-naoki66-overview',
+    'luci-app-naoki66-fancontrol', 'luci-app-device-gateway', 'luci-theme-naoki66',
+    'luci-app-naoki66-iptvserver', 'rtp2httpd', 'honk', 'luci-app-honk',
+    'acme-acmesh', 'ustp',
     'xr-roaming', 'ap-profile', 'dicttech-setup', 'cli-profile', 'usteer', 'dawn', 'luci-app-usteer', 'luci-app-dawn', 'miniupnpd',
     'miniupnpd-nftables', 'luci-app-upnp', 'lucky', 'luci-app-lucky',
     'watchcat', 'luci-app-watchcat', 'luci-app-autoreboot', 'ttyd',
@@ -101,6 +108,8 @@ def config(path, layout, *, generated=False, device='xr1710g'):
     values = dict(re.findall(r'^(CONFIG_[A-Za-z0-9_-]+)=(.*)$', path.read_text(), re.M))
     missing = sorted(p for p in REQUIRED if values.get('CONFIG_PACKAGE_' + p) != 'y')
     extra = sorted(p for p in FORBIDDEN if values.get('CONFIG_PACKAGE_' + p) == 'y')
+    if values.get('CONFIG_BRIDGER_CLIENT_BRIDGE') in ('y', 'm'):
+        raise ValueError('Full does not use bridger client MAC translation')
     if missing or extra:
         raise ValueError('Full package policy mismatch: ' + json.dumps({'missing': missing, 'forbidden': extra}))
     if any(values.get(option) != 'y' for option in (

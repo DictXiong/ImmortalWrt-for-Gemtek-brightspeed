@@ -4,7 +4,6 @@
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/clock/en7523-clk.h>
 #include <dt-bindings/phy/phy.h>
-#include <dt-bindings/phy/airoha,an7581-usb-phy.h>
 #include <dt-bindings/soc/airoha,scu-ssr.h>
 #include <dt-bindings/reset/airoha,en7581-reset.h>
 #include <dt-bindings/leds/common.h>
@@ -38,15 +37,17 @@
 		/*
 		 * NPU V2 can only address the first 1 GiB of DRAM (0x80000000-0xbfffffff);
 		 * higher addresses alias the lower 1 GiB. Coherent buffers handed to the NPU
-		 * (mt76 RX/TX descriptor rings, HW-RRO ba_bitmap/addr_elem/msdu_pg/session
-		 * buffers, TXD buffers) must be allocated from here. Streaming mappings are
-		 * not affected. Size 16 MiB covers mt76 + mailbox (~10.7 MiB with MT7996).
+		 * (mailbox WLAN rings) must be allocated from here; streaming mappings
+		 * are not affected. Default 1 MiB; boards with mt76 WLAN override to 16 MiB.
+		 * alloc-ranges hard-caps the first 1 GiB so dma_alloc_coherent returns an
+		 * address the NPU can actually reach.
 		 */
-		npu_dma: dma-pool@84a00000 {
+		npu_dma: dma-pool {
 			compatible = "shared-dma-pool";
 			no-map;
-			reg = <0x0 0x84a00000 0x0 0x1000000>;
+			size = <0x0 0x100000>;
 			alignment = <0x0 0x200000>;
+			alloc-ranges = <0x0 0x80000000 0x0 0x40000000>;
 		};
 
 		qdma0_buf: qdma0-buf@87000000 {
@@ -138,6 +139,11 @@
 			     <GIC_PPI 14 IRQ_TYPE_LEVEL_LOW>,
 			     <GIC_PPI 11 IRQ_TYPE_LEVEL_LOW>,
 			     <GIC_PPI 10 IRQ_TYPE_LEVEL_LOW>;
+	};
+
+	pmu {
+		compatible = "arm,cortex-a53-pmu";
+		interrupts = <GIC_PPI 7 IRQ_TYPE_LEVEL_LOW>;
 	};
 
 	thermal-zones {
@@ -400,7 +406,7 @@
 				    "multi_sgmii",
 				    "hsgmii_rate_adp","pcs_ana";
 
-			phys = <&usb0_phy PHY_TYPE_USB3>;
+			phys = <&scuclk AIROHA_SCU_SERDES_USB1>;
 
 			airoha,scu = <&scuclk>;
 
@@ -424,6 +430,7 @@
 			reg = <0x0 0x1fb00000 0x0 0x970>;
 			#clock-cells = <1>;
 			#reset-cells = <1>;
+			#phy-cells = <1>;
 
 			airoha,chip-scu = <&chip_scu>;
 		};
@@ -450,9 +457,8 @@
 			compatible = "airoha,an7581-usb-phy";
 			reg = <0x0 0x1fac0000 0x0 0x10000>;
 
-			airoha,scu = <&scuclk>;
-			airoha,usb2-monitor-clk-sel = <AIROHA_USB2_MONCLK_SEL1>;
-			airoha,serdes-port = <AIROHA_SCU_SERDES_USB1>;
+			airoha,usb2-monitor-clk-sel = <1>;
+			phys = <&scuclk AIROHA_SCU_SERDES_USB1>;
 
 			#phy-cells = <1>;
 		};
@@ -473,9 +479,8 @@
 			compatible = "airoha,an7581-usb-phy";
 			reg = <0x0 0x1fae0000 0x0 0x10000>;
 
-			airoha,scu = <&scuclk>;
-			airoha,usb2-monitor-clk-sel = <AIROHA_USB2_MONCLK_SEL2>;
-			airoha,serdes-port = <AIROHA_SCU_SERDES_USB2>;
+			airoha,usb2-monitor-clk-sel = <2>;
+			phys = <&scuclk AIROHA_SCU_SERDES_USB2>;
 
 			#phy-cells = <1>;
 		};
@@ -530,7 +535,7 @@
 		};
 
 		i2c0: i2c0@1fbf8000 {
-			compatible = "mediatek,mt7621-i2c";
+			compatible = "airoha,an7581-i2c";
 			reg = <0x0 0x1fbf8000 0x0 0x100>;
 
 			clocks = <&i2cclock>;
@@ -544,7 +549,7 @@
 		};
 
 		i2c1: i2c1@1fbf8100 {
-			compatible = "mediatek,mt7621-i2c";
+			compatible = "airoha,an7581-i2c";
 			reg = <0x0 0x1fbf8100 0x0 0x100>;
 
 			clocks = <&i2cclock>;
@@ -735,7 +740,7 @@
 			clocks = <&scuclk EN7523_CLK_PCIE>;
 			clock-names = "sys-ck";
 
-			phys = <&usb1_phy PHY_TYPE_USB3>;
+			phys = <&scuclk AIROHA_SCU_SERDES_USB2>;
 			phy-names = "pcie-phy";
 
 			ranges = <0x02000000 0 0x28000000 0x0 0x28000000 0 0x4000000>;

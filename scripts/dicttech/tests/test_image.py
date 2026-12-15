@@ -56,7 +56,7 @@ def device(layout='legacy', old_alias=False):
     compatible = text(board) + (text('gemtek,xr1710g-ubi') if old_alias else b'') + text('airoha,an7581')
     nodes = {'/': {'compatible': compatible}, '/chosen': {'rootdisk': cell(55)},
              '/soc/nand/partitions': {'compatible': text('fixed-partitions'), '#address-cells': cell(1), '#size-cells': cell(1)}}
-    nodes['/soc/i2c0@1fbf8000'] = {'compatible': text('mediatek,mt7621-i2c'),
+    nodes['/soc/i2c0@1fbf8000'] = {'compatible': text('airoha,an7581-i2c'),
                                  'reg': cell(0, 0x1fbf8000, 0, 0x100), 'status': text('okay')}
     nodes['/soc/i2c0@1fbf8000/hwmon@2e'] = {'compatible': text('nuvoton,nct7802'), 'reg': cell(0x2e)}
     for name, offset, size, ro in check.PARTITIONS[layout]:
@@ -70,7 +70,21 @@ def device(layout='legacy', old_alias=False):
     factory = ubi + '/volumes/factory'; nodes[factory] = {'volname': text('factory')}
     offsets = [(0, 0x1e00), (0x5000, 6), (0x6000, 6)] if layout == 'legacy' else [(0x5000, 0x1e00), (0x6c, 17), (0x86, 17)]
     for index, (offset, size) in enumerate(offsets):
-        nodes[factory + '/nvmem-layout/cell' + str(index)] = {'reg': cell(offset, size)}
+        nodes[factory + '/nvmem-layout/cell' + str(index)] = {'reg': cell(offset, size), 'phandle': cell(60 + index)}
+    nodes['/soc/ethernet@1fb64000'] = {'compatible': text('airoha,an7581-xpon-mac'), 'status': text('disabled')}
+    nodes['/soc/pcs@1fa08000'] = {'phandle': cell(65)}
+    nodes['/soc/pcs@1fa09000'] = {'phandle': cell(66)}
+    nodes['/soc/npu@1e900000'] = {
+        'phandle': cell(67),
+        'firmware-name': text('airoha/en7581_MT7996_npu_rv32.bin') + text('airoha/en7581_MT7996_npu_data.bin'),
+    }
+    eth = '/soc/ethernet@1fb50000'
+    nodes[eth] = {'airoha,npu': cell(67)}
+    for port, mac in ((1, cell(62, 4)), (2, cell(61, 0)), (4, cell(62, 0))):
+        props = {'nvmem-cells': mac, 'nvmem-cell-names': text('mac-address')}
+        if port != 1:
+            props.update({'phy-mode': text('usxgmii'), 'pcs-handle': cell(65 if port == 2 else 66)})
+        nodes[f'{eth}/ethernet@{port}'] = props
     return nodes
 
 
@@ -158,7 +172,7 @@ class ImageChecks(unittest.TestCase):
         for layout in ('legacy', 'ubi'):
             report = check.check_image(fit(device(layout), metadata(layout)), layout)
             self.assertTrue(report['passed']); self.assertEqual(report['factory_cell_format'], layout)
-            self.assertEqual(report['i2c_hwmon']['compatible'], 'mediatek,mt7621-i2c')
+            self.assertEqual(report['i2c_hwmon']['compatible'], 'airoha,an7581-i2c')
 
     def test_compiled_fit_requires_supported_i2c_and_enabled_nct7802(self):
         i2c = '/soc/i2c0@1fbf8000'; monitor = i2c + '/hwmon@2e'
@@ -186,6 +200,46 @@ class ImageChecks(unittest.TestCase):
                     with self.assertRaisesRegex(check.ImageError, 'I2C0'):
                         check.check_image(fit(nodes, metadata(layout)), layout)
 
+    def test_legacy_inspection_accepts_previous_binding_and_missing_variant(self):
+        nodes = device()
+        nodes['/soc/i2c0@1fbf8000']['compatible'] = text('mediatek,mt7621-i2c')
+        report = check.check_image(fit(nodes, metadata(), boot_recovery=True), 'legacy')
+        self.assertEqual(report['i2c_hwmon']['compatible'], 'mediatek,mt7621-i2c')
+        meta = dict(metadata(), firmware_variant='ap')
+        with self.assertRaisesRegex(check.ImageError, 'I2C0'):
+            check.check_image(fit(nodes, meta, boot_recovery=True), 'legacy', role='ap')
+
+    def test_role_requires_a_matching_variant(self):
+        for role, opposite in (('ap', 'router'), ('gateway', 'ap')):
+            for variant in (None, opposite, 'gateway', '', 1):
+                with self.subTest(role=role, variant=variant):
+                    meta = metadata()
+                    if variant is not None:
+                        meta['firmware_variant'] = variant
+                    with self.assertRaisesRegex(check.ImageError, 'firmware_variant'):
+                        check.check_image(fit(device(), meta, boot_recovery=True), 'legacy', role=role)
+
+    def test_copper_ethernet_uses_factory_macs_and_mt7996_npu(self):
+        eth = '/soc/ethernet@1fb50000'
+        for path, key, value, error in (
+            (eth, 'airoha,pon-compat', b'', 'PON'),
+            (eth + '/ethernet@2', 'airoha,pon-data-path', b'', 'PON'),
+            ('/soc/ethernet@1fb64000', 'status', text('okay'), 'PON'),
+            ('/soc/pcs@1fa08000', 'status', text('disabled'), 'GDM2'),
+            (eth + '/ethernet@4', 'pcs-handle', cell(65), 'GDM4'),
+            (eth + '/ethernet@2', 'phy-mode', text('2500base-x'), 'GDM2'),
+            (eth + '/ethernet@1', 'nvmem-cells', cell(62, 0), 'GDM1'),
+            (eth + '/ethernet@2', 'nvmem-cells', cell(62, 0), 'GDM2'),
+            (eth + '/ethernet@4', 'nvmem-cells', b'', 'GDM4'),
+            ('/soc/npu@1e900000', 'firmware-name', text('other'), 'NPU'),
+            (eth, 'airoha,npu', cell(99), 'NPU'),
+        ):
+            with self.subTest(path=path, key=key):
+                nodes = device()
+                nodes[path][key] = value
+                with self.assertRaisesRegex(check.ImageError, error):
+                    check.check_image(fit(nodes, metadata()), 'legacy')
+
     def test_wrong_layout_metadata_is_rejected(self):
         with self.assertRaisesRegex(check.ImageError, 'compatibility'):
             check.check_image(fit(device('legacy'), metadata('ubi')), 'legacy')
@@ -196,6 +250,7 @@ class ImageChecks(unittest.TestCase):
             for role in ('gateway', 'ap'):
                 with self.subTest(layout=layout, role=role):
                     nodes, meta = device(layout), metadata(layout)
+                    meta['firmware_variant'] = 'ap' if role == 'ap' else 'router'
                     image = fit(nodes, meta, boot_recovery=expected)
                     self.assertIs(check.check_image(image, layout, role=role)['boot_recovery'], expected)
                     with self.assertRaisesRegex(check.ImageError, 'FIT boot recovery support'):
@@ -213,8 +268,12 @@ class ImageChecks(unittest.TestCase):
         meta = metadata('ubi')
         meta['new_supported_devices'] = ['gemtek,w1701k-ubi']
         meta['version']['board'] = 'gemtek_w1701k-ubi'
+        for port in (2, 4):
+            nodes[f'/soc/ethernet@1fb50000/ethernet@{port}']['phy-mode'] = text('2500base-x')
+        nodes['/soc/ethernet@1fb50000/ethernet@2']['nvmem-cells'] = cell(62, 5)
         for role in ('gateway', 'ap'):
             with self.subTest(role=role):
+                meta['firmware_variant'] = 'ap' if role == 'ap' else 'router'
                 report = check.check_image(fit(nodes, meta, boot_recovery=True), 'ubi', device='w1701k', role=role)
                 self.assertEqual(report['factory_cell_format'], 'w1701k-ubi')
                 self.assertTrue(report['boot_recovery'])

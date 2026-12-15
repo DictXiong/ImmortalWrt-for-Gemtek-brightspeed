@@ -51,6 +51,15 @@ apk = \
 	--no-logfile \
 	--preserve-env
 
+ifneq ($(CONFIG_USE_APK),)
+  package_manifest = \
+	$(call apk,$(1)) query --no-network --repositories-file /dev/null \
+		--format json --fields name,version,$(if $(2),tags) --installed '*' | \
+	$(SCRIPT_DIR)/make-index-json.py -a $(ARCH_PACKAGES) -f apk --manifest -
+else
+  package_manifest = $(call opkg,$(1)) list-installed $(if $(2),--strip-abi)
+endif
+
 TARGET_DIR_ORIG := $(TARGET_ROOTFS_DIR)/root.orig-$(BOARD)
 
 ifdef CONFIG_CLEAN_IPKG
@@ -68,8 +77,15 @@ ifdef CONFIG_CLEAN_IPKG
   endef
 endif
 
+# The files/ overlay is often checked out over SMB, which creates directories
+# group-writable regardless of git (git records no directory modes). cp -a in
+# file_copy preserves those modes, so /usr ends up 0775 in the image and Lucky
+# rejects a core whose parent directory is writable by group. Drop group/other
+# write bits on the overlay itself; package-installed paths need no change
+# (their trees contain no group-writable entries).
 define prepare_rootfs
 	$(if $(2),@if [ -d '$(2)' ]; then \
+		chmod -R go-w '$(2)'; \
 		$(call file_copy,$(2)/.,$(1)); \
 	fi)
 	@mkdir -p $(1)/etc/rc.d
@@ -78,7 +94,7 @@ define prepare_rootfs
 		cd $(1); \
 		if [ -n "$(CONFIG_USE_APK)" ]; then \
 			IPKG_POSTINST_PATH=./lib/apk/db/*.post-install; \
-			$(STAGING_DIR_HOST)/bin/gzip -d ./lib/apk/db/scripts.tar; \
+			$(STAGING_DIR_HOST)/bin/libdeflate-gzip -d ./lib/apk/db/scripts.tar; \
 			$(STAGING_DIR_HOST)/bin/tar -C ./lib/apk/db/ -xf ./lib/apk/db/scripts.tar --wildcards "*.post-install"; \
 		else \
 			IPKG_POSTINST_PATH=./usr/lib/opkg/info/*.postinst; \
@@ -92,7 +108,7 @@ define prepare_rootfs
 			fi; \
 			[ -n "$(CONFIG_USE_APK)" ] && $(STAGING_DIR_HOST)/bin/tar --delete -f ./lib/apk/db/scripts.tar $$(basename $$script); \
 		done; \
-		[ -n "$(CONFIG_USE_APK)" ] && $(STAGING_DIR_HOST)/bin/gzip -f -9n -S ".gz" ./lib/apk/db/scripts.tar; \
+		[ -n "$(CONFIG_USE_APK)" ] && $(STAGING_DIR_HOST)/bin/libdeflate-gzip -f -12 -n -S ".gz" ./lib/apk/db/scripts.tar; \
 		if [ -z "$(CONFIG_USE_APK)" ]; then \
 			$(if $(IB),,awk -i inplace \
 				'/^Status:/ { \

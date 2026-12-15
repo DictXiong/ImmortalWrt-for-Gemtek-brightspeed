@@ -55,9 +55,10 @@ run_build() {
 
 	bash scripts/fix-stale-golang-host.sh
 
-	cp "$config_seed" .config
-	bash scripts/set-build-version.sh .config
+	bash scripts/prepare-firmware-config.sh "$config_seed" .config
 	make defconfig
+	bash scripts/set-build-version.sh .config
+	bash scripts/check-ap-profile.sh --config .config
 	bash scripts/check-distfeeds.sh
 	bash scripts/check-gemtek-profile-isolation.sh --config .config
 
@@ -67,6 +68,7 @@ run_build() {
 			make -j"$jobs" target/linux/compile V=s
 			;;
 		world)
+			bash scripts/prepare-honk-core.sh .config || return
 			if [[ -d bin/targets/airoha/an7581 ]]; then
 				find bin/targets/airoha/an7581 -mindepth 1 -delete
 			fi
@@ -91,6 +93,7 @@ run_build() {
 			exit 1
 		}
 		check_args+=(--manifest "$manifest")
+		bash scripts/check-ap-profile.sh --config .config --manifest "$manifest"
 	fi
 	bash scripts/check-gemtek-profile-isolation.sh "${check_args[@]}"
 
@@ -101,7 +104,11 @@ run_build() {
 }
 
 set +e
-run_build 2>&1 | tee "$log_file"
+(
+	# Keep failures inside run_build fatal while the parent collects PIPESTATUS.
+	set -e
+	run_build
+) 2>&1 | tee "$log_file"
 build_status=${PIPESTATUS[0]}
 set -e
 

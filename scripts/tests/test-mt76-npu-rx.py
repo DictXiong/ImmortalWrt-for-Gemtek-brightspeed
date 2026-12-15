@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Exercise the NPU RX assembly and cleanup functions with host ownership stubs.
+
+Usage: python3 scripts/tests/test-mt76-npu-rx.py /path/to/patched/mt76
+Run package/kernel/mt76/prepare first. Requires a host C compiler.
+This checks software queue/page ownership, not DMA ordering on real hardware.
+"""
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+
+STUBS = r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint32_t u32;
+#define SLOTS 32
+#define NPU_RX_DMA_DESC_DONE_MASK (1U << 31)
+#define NPU_RX_DMA_DESC_CUR_LEN_MASK 0xffffU
+#define NPU_RX_DMA_PKT_COUNT_MASK 0xffU
+#define FIELD_GET(mask, value) (((value) & (mask)) >> __builtin_ctz(mask))
+#define READ_ONCE(value) (value)
+#define unlikely(value) (value)
+#define max_t(type, a, b) ((type)(a) > (type)(b) ? (type)(a) : (type)(b))
+#define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
+
+struct page { char data[2048]; unsigned int returned; };
+struct skb_shared_info { int nr_frags; struct page *frags[MAX_SKB_FRAGS]; };
+struct sk_buff { struct page *head; unsigned int len; struct skb_shared_info sh; };
+struct airoha_npu_rx_dma_desc { u32 ctrl, info; };
+struct mt76_queue_entry { char *buf; uintptr_t dma_addr[1]; int dma_len[1]; };
+struct mt76_queue {
+    struct airoha_npu_rx_dma_desc *desc;
+    struct mt76_queue_entry *entry;
+    int tail, queued, ndesc, buf_size, pending, lock;
+    struct sk_buff *rx_head;
+    void *page_pool;
+};
+enum mt76_rxq_id { RXQ };
+struct napi_struct { struct mt76_dev *dev; };
+struct mt76_driver {
+    void (*rx_skb)(struct mt76_dev *, enum mt76_rxq_id, struct sk_buff *, u32 *);
+};
+struct mt76_dev {
+    void *dma_dev;
+    struct napi_struct napi[1];
+    struct mt76_queue q_rx[1];
+    const struct mt76_driver *drv;
+};
+#define spin_lock_bh(p) assert(!(*(p))++)
+#define spin_unlock_bh(p) assert((*(p))-- == 1)
+#define mt76_priv(p) (p)
+static struct sk_buff *delivered;
+static unsigned int completed;
+static u32 info;
+static void receive(struct mt76_dev *dev, enum mt76_rxq_id qid, struct sk_buff *skb, u32 *meta)
+{
+    assert(dev && qid == RXQ && !delivered && skb);
+    delivered = skb;
+    info = *meta;
+}
+static void mt76_rx_poll_complete(struct mt76_dev *dev, enum mt76_rxq_id qid,
+                                  struct napi_struct *napi)
+{
+    assert(qid == RXQ && dev == napi->dev && delivered);
+    completed++;
+}
+static struct page pages[SLOTS];
+static struct airoha_npu_rx_dma_desc descriptors[SLOTS];
+static struct mt76_queue_entry entries[SLOTS];
+static struct sk_buff packet;
+static int returned, synced, barriers;
+static bool fail_alloc;
+
+static void dma_rmb(void) { barriers++; }
+static int page_pool_get_dma_dir(void *pool) { (void)pool; return 0; }
+static void dma_sync_single_for_cpu(void *dev, uintptr_t addr, int len, int dir)
+{ (void)dev; (void)addr; (void)len; (void)dir; synced++; }
+static struct page *virt_to_head_page(void *buf) { return (struct page *)buf; }
+static char *page_address(struct page *page) { return page->data; }
+static void mt76_put_page_pool_buf(void *buf, bool direct)
+{
+    struct page *page = buf;
+    (void)direct;
+    assert(page >= pages && page < pages + SLOTS);
+    assert(page->returned++ == 0);
+    returned++;
+}
+static void dev_kfree_skb(struct sk_buff *skb)
+{
+    if (!skb)
+        return;
+    mt76_put_page_pool_buf(skb->head, false);
+    for (int i = 0; i < skb->sh.nr_frags; i++)
+        mt76_put_page_pool_buf(skb->sh.frags[i], false);
+}
+static struct sk_buff *napi_build_skb(void *buf, int size)
+{
+    (void)size;
+    if (fail_alloc) return NULL;
+    packet.head = buf;
+    return &packet;
+}
+static void __skb_put(struct sk_buff *skb, int len) { skb->len += len; }
+static void skb_reset_mac_header(struct sk_buff *skb) { (void)skb; }
+static void skb_mark_for_recycle(struct sk_buff *skb) { (void)skb; }
+static struct skb_shared_info *skb_shinfo(struct sk_buff *skb) { return &skb->sh; }
+static void skb_add_rx_frag(struct sk_buff *skb, int n, struct page *page,
+                           long offset, int len, int size)
+{
+    assert(n >= 0 && n < MAX_SKB_FRAGS && offset == 0);
+    (void)size;
+    skb->sh.frags[n] = page;
+    skb->sh.nr_frags++;
+    skb->len += len;
+}
+'''
+
+CASES = r'''
+static struct mt76_queue setup(int tail, int count)
+{
+    memset(pages, 0, sizeof(pages));
+    memset(&packet, 0, sizeof(packet));
+    returned = synced = barriers = 0;
+    fail_alloc = false;
+    delivered = NULL;
+    completed = 0;
+    for (int i = 0; i < SLOTS; i++) {
+        entries[i] = (struct mt76_queue_entry){
+            .buf = pages[i].data, .dma_addr = { (uintptr_t)&pages[i] },
+            .dma_len = { 1800 }
+        };
+        descriptors[i] = (struct airoha_npu_rx_dma_desc){
+            .ctrl = NPU_RX_DMA_DESC_DONE_MASK | 64, .info = 0x1000U + i
+        };
+    }
+    descriptors[tail].info = count;
+    return (struct mt76_queue){
+        .desc = descriptors, .entry = entries, .tail = tail,
+        .queued = SLOTS - 1, .ndesc = SLOTS, .buf_size = 2048
+    };
+}
+
+int main(void)
+{
+    const struct mt76_driver drv = { .rx_skb = receive };
+    struct mt76_dev dev = { .drv = &drv };
+    struct mt76_queue *q = &dev.q_rx[RXQ];
+    struct napi_struct *napi = &dev.napi[RXQ];
+    unsigned int cases = 0;
+
+    napi->dev = &dev;
+    for (int tail = 0; tail < SLOTS; tail++) {
+        for (int count = 0; count <= SLOTS; count++) {
+            int frames = count ? count : 1;
+            for (int oom = 0; oom < 2; oom++) {
+                *q = setup(tail, count);
+                fail_alloc = oom;
+                int ret = mt76_npu_rx_process_entry(napi);
+                if (frames == SLOTS) {
+                    /* One slot is reserved. Refill it to finish the batch. */
+                    assert(ret == -EBUSY && q->pending == 1 && !q->queued);
+                    assert(!delivered && synced == SLOTS - 1);
+                    q->queued = 1;
+                    ret = mt76_npu_rx_process_entry(napi);
+                }
+                assert(!ret && !q->rx_head && !q->pending);
+                assert(q->tail == (tail + frames) % SLOTS);
+                assert(q->queued == (frames == SLOTS ? 0 : SLOTS - 1 - frames));
+                assert(synced == frames && barriers == frames);
+                for (int i = 0; i < frames; i++)
+                    assert(!q->entry[(tail + i) % SLOTS].buf);
+                if (oom || frames > MAX_SKB_FRAGS + 1) {
+                    assert(!delivered && !completed && returned == frames);
+                } else {
+                    assert(delivered && completed == 1 && !returned);
+                    assert(delivered->len == (unsigned int)frames * 64);
+                    assert(delivered->sh.nr_frags == frames - 1);
+                    assert(delivered->head == &pages[tail]);
+                    for (int i = 1; i < frames; i++)
+                        assert(delivered->sh.frags[i - 1] == &pages[(tail + i) % SLOTS]);
+                    assert(info == descriptors[(tail + frames - 1) % SLOTS].info);
+                    dev_kfree_skb(delivered);
+                }
+                mt76_npu_queue_cleanup(&dev, q);
+                assert(returned == (frames == SLOTS ? SLOTS : SLOTS - 1));
+                cases++;
+            }
+        }
+        for (int mode = 0; mode < 4; mode++) {
+            *q = setup(tail, 3);
+            int split = mode < 2 ? 0 : 2;
+            int pause = (tail + split) % SLOTS;
+            if (mode & 1)
+                descriptors[pause].ctrl = 64;
+            else
+                q->queued = split;
+            assert(mt76_npu_rx_process_entry(napi) == -EBUSY);
+            assert(!delivered && !completed && !returned);
+            assert(q->tail == pause && synced == split && barriers == split);
+            assert(q->pending == (split ? 1 : 0) && !!q->rx_head == !!split);
+            descriptors[pause].ctrl |= NPU_RX_DMA_DESC_DONE_MASK;
+            q->queued = SLOTS - 1 - split;
+            assert(!mt76_npu_rx_process_entry(napi));
+            assert(!q->pending && !q->rx_head && delivered && completed == 1);
+            assert(synced == 3 && delivered->len == 192);
+            assert(info == descriptors[(tail + 2) % SLOTS].info);
+            dev_kfree_skb(delivered);
+            mt76_npu_queue_cleanup(&dev, q);
+            assert(returned == SLOTS - 1);
+            cases++;
+        }
+
+        /* A reset during a partial transfer must release the entire ring. */
+        *q = setup(tail, 3);
+        descriptors[(tail + 2) % SLOTS].ctrl = 64;
+        assert(mt76_npu_rx_process_entry(napi) == -EBUSY && q->rx_head);
+        mt76_npu_queue_cleanup(&dev, q);
+        assert(!q->rx_head && !q->pending && !q->queued && !q->lock);
+        assert(returned == SLOTS - 1 && !delivered);
+        cases++;
+
+        for (int slot = 0; slot < 3; slot++) {
+            for (int mode = 0; mode < 2; mode++) {
+                *q = setup(tail, 3);
+                descriptors[(tail + slot) % SLOTS].ctrl =
+                    NPU_RX_DMA_DESC_DONE_MASK | (mode ? 1801 : 0);
+                assert(!mt76_npu_rx_process_entry(napi));
+                assert(!delivered && !completed && returned == 3);
+                assert(!q->rx_head && !q->pending && synced == 3);
+                mt76_npu_queue_cleanup(&dev, q);
+                assert(returned == SLOTS - 1);
+                cases++;
+            }
+        }
+    }
+    printf("NPU RX: %u ownership/wrap/OOM/partial/reset cases passed (MAX_SKB_FRAGS=%d)\n",
+           cases, MAX_SKB_FRAGS);
+}
+'''
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    source = (pathlib.Path(sys.argv[1]) / 'npu.c').read_text()
+    start = source.index('void mt76_npu_queue_cleanup(')
+    end = source.index('\nvoid mt76_npu_rx_info(', start)
+    with tempfile.TemporaryDirectory(prefix='mt76-npu-rx-') as directory:
+        work = pathlib.Path(directory)
+        harness = work / 'rx.c'
+        harness.write_text(STUBS + source[start:end] + CASES)
+        for fragments in (2, 17):
+            binary = work / f'rx-{fragments}'
+            subprocess.run([
+                'cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror',
+                '-Wno-sign-compare', '-Wno-unused-function',
+                '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+                f'-DMAX_SKB_FRAGS={fragments}', str(harness), '-o', str(binary)
+            ], check=True)
+            subprocess.run([str(binary)], check=True)
+
+
+if __name__ == '__main__':
+    main()

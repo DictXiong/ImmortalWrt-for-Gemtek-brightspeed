@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/actions/workflows/xr1710g-release.yml/badge.svg?branch=master)](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/actions/workflows/xr1710g-release.yml)
 [![Latest release](https://img.shields.io/github/v/release/DictXiong/ImmortalWrt-for-Gemtek-brightspeed?sort=date)](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest)
-[![Upstream](https://img.shields.io/badge/upstream-naoki66%20%40%20475b6b67-blue)](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed/commit/475b6b67ca1267cfeeb3ece414b2bd6d2530a1e1)
+[![Upstream](https://img.shields.io/badge/upstream-naoki66%20%40%20995de509-blue)](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed/commit/995de509c3cfe00c4880a7761b88cb1d964c8dbd)
 [![Kernel](https://img.shields.io/badge/kernel-Linux%206.18-red)](target/linux/generic/kernel-6.18)
 [![SoC](https://img.shields.io/badge/SoC-Airoha%20AN7581GT-orange)](target/linux/airoha/dts/an7581-xr1710g.dts)
 [![License](https://img.shields.io/badge/license-GPL--2.0--only-green)](COPYING)

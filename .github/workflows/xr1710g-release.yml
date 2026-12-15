@@ -117,7 +117,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang flex bison gawk gettext git libncurses-dev libssl-dev openssl python3 python3-setuptools python3-jsonschema rsync unzip wget xsltproc zlib1g-dev file swig jq zsh vim-nox tmux qemu-user
+          sudo apt-get install -y build-essential clang flex bison gawk gettext git libncurses-dev libssl-dev openssl python3 python3-setuptools python3-jsonschema rsync unzip wget xsltproc zlib1g-dev file swig jq zsh vim-nox tmux qemu-user zstd
       - name: Validate the exact full source before building
         run: sudo --preserve-env=WRTMESH_SOURCE bash scripts/dicttech/check-regressions.sh host
       - name: Prepare the exact role source
@@ -146,6 +146,7 @@ jobs:
           rootfs=$(find "$source/build_dir" -maxdepth 2 -type d -name root-airoha -print -quit)
           test -n "$rootfs"
           python3 "$source/scripts/dicttech/tests/test_network_patches.py" "$(dirname "$rootfs")"
+          bash "$source/scripts/dicttech/tests/test_built_wifi.sh" "$(dirname "$rootfs")"
           sudo --preserve-env=WRTMESH_SOURCE bash "$source/scripts/dicttech/check-regressions.sh" rootfs "$rootfs" "$source/bin/targets/airoha/an7581"
       - name: Check built UI source identities
         run: |

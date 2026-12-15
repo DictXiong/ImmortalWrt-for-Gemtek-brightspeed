@@ -1,5 +1,35 @@
 # naoki development baseline integration
 
+## December 2026
+
+The Full merge retains the local development tip
+`c6c7c3b5baa6650ac6c2b227580e42137d5efd7b` as its first parent and naoki
+`995de509c3cfe00c4880a7761b88cb1d964c8dbd` as its second. The remote history
+changed again. To resolve content, use the previously integrated naoki snapshot
+`475b6b67ca1267cfeeb3ece414b2bd6d2530a1e1` as the three-way base with
+`git merge-tree --write-tree --merge-base=<snapshot> <local> <upstream>`.
+That snapshot identifies the local changes to carry forward. Keep both actual
+histories and record the new upstream tip in `configs/xr1710g-release.json`.
+
+Full retains its locked feeds, wrtix and wrtmesh sources, role defaults and
+manual release policy. XR1710G legacy and W1701K UBI each build both roles.
+The fwtool field `firmware_variant` follows the compiled role, with `ap` for AP
+and `router` for gateway. Existing network configuration takes precedence on a
+preserving upgrade. The pinned version stays at `20261215` for these development
+builds and the source revision distinguishes the images.
+
+The naoki AP defaults, OTA, proxy and PON packages remain separate from Full.
+Full excludes the new bridger client MAT option and leaves ordinary bridger
+disabled by default. Full keeps the existing kernel STP fallback and excludes
+the new always-running `ustpd` default. PON VLAN tracking is allocated only
+when the active AN7581 device tree declares a PON data path on GDM2.
+The image and manifest checks cover the copper ports,
+NPU firmware, fan controller and absence of PON support. The Wi-Fi tests use
+the actual prepared mt76, backports and hostapd sources. On-device validation
+is tracked separately.
+
+## November 2026
+
 The development line is `master`. This integration retains the published
 `34d763d37aa0be4b927d15869b0bf6bcc376dbc5` history and merges naoki
 `9a70b25731dc64822dcb24cf9a7dbe7a84ed1ba1`. The old master

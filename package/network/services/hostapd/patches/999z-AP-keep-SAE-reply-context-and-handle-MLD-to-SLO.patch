@@ -1,0 +1,154 @@
+Subject: hostapd: preserve delayed SAE context and handle MLD to SLO
+
+Keep the remaining cases of our 895 patch on top of 96e58eab and
+the AP MLD backports. The driver, management callbacks and SAE queue
+already propagate NO_STA. A postponed commit has its own saved frame
+and must use its own flag, even if the confirm used another route.
+
+After the previous MLD times out on SA Query, validate a new single-link
+request with a fresh state machine. Use the existing restoration path
+on rejection, and let ap_sta_reset_prev_assoc() remove the previous link
+stations only on success. Leave FT and other-link handling unchanged.
+
+With 935 the same-address station can keep its MLD information during
+authentication. Classify the incoming peer independently of the stored
+association. On rejection retain non_mld_peer for the single-link reply
+and its TX status. The next MLD authentication or association updates it.
+
+--- a/src/ap/ieee802_11.c
++++ b/src/ap/ieee802_11.c
+@@ -1064,6 +1064,7 @@
+ 			sta->sae_postponed_commit = buf;
+ 			sta->sae_postponed_commit_len = rlen;
+ 			sta->sae_postponed_commit_status = resp;
++			sta->sae_postponed_commit_no_sta = no_sta;
+ 			return WLAN_STATUS_SUCCESS;
+ 		}
+ 
+@@ -1075,7 +1076,7 @@
+ 						       sta->sae_postponed_commit,
+ 						       sta->sae_postponed_commit_len,
+ 						       0, NULL, 0, NULL, 0,
+-						       no_sta) < 0)
++						       sta->sae_postponed_commit_no_sta) < 0)
+ 				wpa_printf(MSG_INFO, "send_auth_reply: send failed");
+ 			else
+ 				sta->last_tx_auth_status =
+@@ -1083,6 +1084,7 @@
+ 			os_free(sta->sae_postponed_commit);
+ 			sta->sae_postponed_commit = NULL;
+ 			sta->sae_postponed_commit_len = 0;
++			sta->sae_postponed_commit_no_sta = false;
+ 		}
+ 	}
+ #endif /* CONFIG_SAE */
+@@ -9611,6 +9613,27 @@
+ #endif /* CONFIG_IEEE80211BE */
+ 
+ 
++#ifdef CONFIG_IEEE80211BE
++/*
++ * PMF can keep the previous MLD state machine alive whether the new
++ * single-link authentication retained or cleared sta->mld_info.
++ */
++static bool replace_mld_with_slo(struct hostapd_data *hapd,
++				 struct sta_info *sta, bool no_sta, u16 fc,
++				 const u8 *ies, size_t len)
++{
++	struct ieee802_11_elems elems;
++
++	return no_sta && hapd->conf->mld_ap && !(fc & WLAN_FC_PROTECTED) &&
++		!ap_sta_peer_is_mld(hapd, sta) && !sta->other_link_assoc &&
++		(sta->flags & WLAN_STA_MFP) && sta->sa_query_timed_out &&
++		wpa_auth_sta_is_mld(sta->wpa_sm) &&
++		ieee802_11_parse_elems(ies, len, &elems, 0) != ParseFailed &&
++		!elems.basic_mle;
++}
++#endif /* CONFIG_IEEE80211BE */
++
++
+ static void handle_assoc(struct hostapd_data *hapd,
+ 			 const struct ieee80211_mgmt *mgmt, size_t len,
+ 			 int reassoc, int rssi, bool drv_no_sta)
+@@ -9632,7 +9655,7 @@
+ 	bool no_sta = drv_no_sta;
+ 	const u8 *dst = mgmt->sa;
+ #ifdef CONFIG_IEEE80211BE
+-	bool reset_prev_assoc = false;
++	bool reset_prev_assoc = false, replace_slo = false;
+ 	struct wpa_state_machine *prev_wpa_sm = NULL;
+ 	struct mld_info prev_mld_info;
+ 	u8 prev_assoc_link_id = 0;
+@@ -9919,7 +9942,9 @@
+ 	 * DS of a non-AP MLD, whose keys are in the state machine of its
+ 	 * pending entry.
+ 	 */
+-	if (hapd->conf->wpa && ap_sta_is_mld(hapd, sta) &&
++	replace_slo = !ft_ds && !mld_addrs_not_translated &&
++		replace_mld_with_slo(hapd, sta, no_sta, fc, pos, left);
++	if (hapd->conf->wpa && (ap_sta_is_mld(hapd, sta) || replace_slo) &&
+ 	    ((sta->flags & WLAN_STA_ASSOC) ||
+ 	     ((sta->flags & WLAN_STA_MFP) && sta->sa_query_timed_out)) &&
+ 	    FULL_AP_CLIENT_STATE_SUPP(hapd->iface->drv_flags) &&
+@@ -10033,7 +10058,7 @@
+ 	}
+ 
+ #ifdef CONFIG_IEEE80211BE
+-	if (reset_prev_assoc) {
++	if (reset_prev_assoc && !replace_slo) {
+ 		reset_prev_assoc = false;
+ #ifdef CONFIG_IEEE80211R_AP
+ 		ft_ds_prev_kept = false;
+@@ -10177,6 +10202,13 @@
+ 	}
+  fail:
+ #ifdef CONFIG_IEEE80211BE
++	if (reset_prev_assoc && replace_slo && resp == WLAN_STATUS_SUCCESS) {
++		/* Keep the old keys and links until policy checks have passed. */
++		reset_prev_assoc = false;
++		sta->non_mld_peer = false;
++		if (ap_sta_reset_prev_assoc(hapd, sta, prev_wpa_sm) < 0)
++			resp = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
++	}
+ 	if (reset_prev_assoc) {
+ 		ap_sta_restore_wpa_sm(hapd, sta, prev_wpa_sm);
+ 		sta->mld_assoc_link_id = prev_assoc_link_id;
+--- a/src/ap/sta_info.h
++++ b/src/ap/sta_info.h
+@@ -357,6 +357,7 @@
+ 	u8 *sae_postponed_commit;
+ 	size_t sae_postponed_commit_len;
+ 	u16 sae_postponed_commit_status;
++	bool sae_postponed_commit_no_sta;
+ #endif /* CONFIG_TESTING_OPTIONS */
+ #ifdef CONFIG_AIRTIME_POLICY
+ 	unsigned int airtime_weight;
+--- a/src/ap/wpa_auth.c
++++ b/src/ap/wpa_auth.c
+@@ -2501,6 +2501,16 @@
+ 			     0, KEY_FLAG_PAIRWISE))
+ 		wpa_printf(MSG_DEBUG,
+ 			   "RSN: PTK Key ID 1 removal from the driver failed");
++}
++
++
++bool wpa_auth_sta_is_mld(const struct wpa_state_machine *sm)
++{
++#ifdef CONFIG_IEEE80211BE
++	return sm && sm->mld_assoc_link_id >= 0;
++#else /* CONFIG_IEEE80211BE */
++	return false;
++#endif /* CONFIG_IEEE80211BE */
+ }
+ 
+ 
+--- a/src/ap/wpa_auth.h
++++ b/src/ap/wpa_auth.h
+@@ -511,6 +511,7 @@
+ 			    struct wpa_state_machine *sm);
+ void wpa_auth_sta_no_wpa(struct wpa_state_machine *sm);
+ void wpa_auth_sta_deinit(struct wpa_state_machine *sm);
++bool wpa_auth_sta_is_mld(const struct wpa_state_machine *sm);
+ void wpa_auth_sta_keep_driver_ptk(struct wpa_state_machine *sm, bool keep);
+ void wpa_receive(struct wpa_authenticator *wpa_auth,
+ 		 struct wpa_state_machine *sm,

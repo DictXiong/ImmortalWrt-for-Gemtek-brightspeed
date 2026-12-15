@@ -73,9 +73,12 @@ legacy_supported_message=$(SUPPORTED_DEVICES) - Image version mismatch: image $(
 	$(if $(DEVICE_COMPAT_MESSAGE),Reason: $(DEVICE_COMPAT_MESSAGE),Please check documentation ...)
 
 metadata_devices=$(if $(1),$(subst "$(space)","$(comma)",$(strip $(foreach v,$(1),"$(call json_quote,$(v))"))))
+# Full roles share a package list. Only the role option distinguishes them.
+firmware_ap = $(if $(filter y,$(CONFIG_PACKAGE_xr1710g-full)),$(CONFIG_XR1710G_DEFAULT_ROLE_AP),$(CONFIG_PACKAGE_naoki66-ap-defaults))
 metadata_json = \
 	'{ $(if $(IMAGE_METADATA),$(IMAGE_METADATA)$(comma)) \
 		"metadata_version": "1.1", \
+		"firmware_variant": "$(if $(filter y,$(firmware_ap)),ap,router)", \
 		"compat_version": "$(call json_quote,$(compat_version))", \
 		$(if $(DEVICE_COMPAT_MESSAGE),"compat_message": "$(call json_quote,$(DEVICE_COMPAT_MESSAGE))"$(comma)) \
 		$(if $(filter-out 1.0,$(compat_version)),"new_supported_devices": \
@@ -477,11 +480,6 @@ cache_slot = $(KDIR)/cache/$(subst /,_,$(patsubst $(KDIR)/%,%,$(1)))
 define Build/libdeflate-gzip
 	$(CACHE_RUN) $(call cache_slot,$@).gz $@ $@.new \
 		$(STAGING_DIR_HOST)/bin/libdeflate-gzip -f -12 -k -S .new $(1) $@
-	@mv $@.new $@
-endef
-
-define Build/gzip
-	$(STAGING_DIR_HOST)/bin/gzip -f -9n -c $@ $(1) > $@.new
 	@mv $@.new $@
 endef
 

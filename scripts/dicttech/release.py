@@ -359,6 +359,9 @@ def assemble(inputs, output, revision, expected_upstream=None, expected_tree=Non
             need(audited_image.get('passed') is True and audited_image.get('layout') == d['layout'] and
                  audited_image.get('compatible', [])[:1] == [board_id(device, d['layout'])] and
                  audited_image.get('image_sha256') == d['image_sha256'], 'Image device audit mismatched')
+            expected_variant = 'ap' if d['role'] == 'ap' else 'router'
+            need(audited_image.get('metadata', {}).get('firmware_variant') == expected_variant,
+                 'Firmware variant missing or mismatched')
             expected_recovery = (device, d['layout']) in {('xr1710g', 'legacy'), ('w1701k', 'ubi')}
             need(audited_image.get('role') == d['role'] and
                  audited_image.get('boot_recovery_rootfs_checked') is True and

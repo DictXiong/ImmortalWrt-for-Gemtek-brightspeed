@@ -34,14 +34,20 @@
 - 用进程锁避免恢复过程超过 cron 间隔时重叠执行。
 - O5 或 service_ready 等待超时后重新 ifup PPPoE，让后续自动重连继续工作。
 
+桥接无需用户态看门狗；本机 PPPoE 暂时保留此兜底，待真机确认内核和 OMCI
+能自行恢复业务后，再考虑取消定时任务。BusyBox 的 `USER root pid ... cmd ...`
+只是定时任务启动记录，即使显示为 `cron.err` 也不代表脚本执行失败。
+固件默认将 cron 日志门槛设为 9，保留错误和看门狗自己的恢复日志。
+若设备已显式配置 `system.@system[0].cronloglevel`，升级会继续使用该值。
+
 ## 源码与构建接入
 
-修复直接维护在两个私有 feed 源码仓库，均已推送到各自的 `main`：
+修复直接维护在两个 feed 源码仓库，均已推送到各自的 `main`：
 
-- `pon_drivers` feed 的更新保留 RX stall 截止时间，
+- `openwrt-pon-drivers` 的 `0c2bd08` 保留 RX stall 截止时间，
   `airoha-xpon` 包版本从 r68 升至 r69。
-- `onu_config` feed 的更新修复 OMCI/OAM 恢复，daemon 包从
-  r2 升至 r3；后续更新修正 MSK name 的 ONU/OLT challenge 顺序，升至 r4。
+- `OpenWrt_ONU_CONFIG` 的 `93a36b1` 修复 OMCI/OAM 恢复，daemon 包从
+  r2 升至 r3；后续 `ff442f9` 修正 MSK name 的 ONU/OLT challenge 顺序，升至 r4。
 
 OMCI agent 原本只有在等待 Alloc-ID 时才轮询映射，成功后会阻塞收包。
 内核 MAC reset 清空映射且 OLT 没有发来新配置时，保留的 MIB 无法主动回写。
@@ -78,8 +84,8 @@ checkout，不会随之更新。旧构建树应先确认这两个 feed 没有未
 
 ```sh
 sh /mnt/d/GitData/ImmortalWrt-for-Pon/scripts/check-pon-link-watchdog.sh
-sh feeds/pon_drivers/tests/check-rx-stall.sh
-cargo test --locked --manifest-path feeds/onu_config/airoha-pon-daemons/src/Cargo.toml
+sh /mnt/d/GitData/openwrt-pon-drivers/tests/check-rx-stall.sh
+cargo test --locked --manifest-path /mnt/d/GitData/OpenWrt_ONU_CONFIG/airoha-pon-daemons/src/Cargo.toml
 ```
 
 驱动测试提取生产函数并用主机 C 编译器编译，模拟统计与中断，覆盖持续
