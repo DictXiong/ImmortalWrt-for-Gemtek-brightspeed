@@ -140,11 +140,12 @@ jobs:
           set -o pipefail
           python3 scripts/dicttech/release.py build --directory "$RUNNER_TEMP/xr-release-$ROLE" --jobs "$(nproc)" \
             2>&1 | tee "$RUNNER_TEMP/xr-$ROLE-build.log"
-      - name: Exercise the full image's real ARM64 programs
+      - name: Test the patched networking sources and ARM64 programs
         run: |
           source="$RUNNER_TEMP/xr-release-${{ matrix.role }}/source"
           rootfs=$(find "$source/build_dir" -maxdepth 2 -type d -name root-airoha -print -quit)
           test -n "$rootfs"
+          python3 "$source/scripts/dicttech/tests/test_network_patches.py" "$(dirname "$rootfs")"
           sudo --preserve-env=WRTMESH_SOURCE bash "$source/scripts/dicttech/check-regressions.sh" rootfs "$rootfs" "$source/bin/targets/airoha/an7581"
       - name: Check built UI source identities
         run: |

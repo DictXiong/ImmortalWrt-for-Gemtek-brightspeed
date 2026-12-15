@@ -53,6 +53,14 @@ The second command uses built ARM tools for history and serial-tool fixtures.
 It leaves the input rootfs unchanged and uses inert network/service commands. See the [image gate](dicttech-image-checks.md)
 for actual FIT, rootfs, source-pin and package checks.
 
+After compilation the release matrix tests cfg80211 MLO signal selection
+with synthetic link reports. Run the test from a prepared build tree,
+optionally adding `--sanitize` for AddressSanitizer and UBSan.
+
+```sh
+python3 scripts/dicttech/tests/test_network_patches.py build_dir/target-aarch64_cortex-a53_musl
+```
+
 Before production image acceptance, separately verify cold/warm boot, wired
 management, LAN/WAN defaults, authentication, optional enrollment and user-defined
 maintenance interfaces, client authentication, IPv4/IPv6 Internet access, VLAN isolation, hardware-bound

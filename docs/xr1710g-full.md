@@ -18,6 +18,10 @@ selection, and `arp-scan` with its MAC vendor database for on-demand LAN
 diagnostics. `arp-scan` does not run a background service. These packages are
 required by both build-configuration and installed-package manifest checks.
 
+For MLO stations, cfg80211 selects the current and average signal independently
+from the most recently active link reporting each value. A zero dBm reading
+on an unused link no longer hides a valid sample. Per-link data stays intact.
+
 Both roles use BBR by default for new TCP connections on the router.
 The `kmod-tcp-bbr` package loads `tcp_bbr` and sets
 `net.ipv4.tcp_congestion_control=bbr` in `/etc/sysctl.d/12-tcp-bbr.conf`.
