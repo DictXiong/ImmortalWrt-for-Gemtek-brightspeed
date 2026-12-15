@@ -15,10 +15,27 @@ uci_drop_option() {
 	return $ret
 }
 
+# Full's wrtix ledger records ownership of whole files, including formatting.
+# Keep the optional lease export opt-in for an existing managed dhcp file.
+wrtix_manages_dhcp() {
+	local ledger=/etc/wrtix/managed.json
+
+	[ -f /etc/xr1710g-full ] && [ -f "$ledger" ] && [ ! -L "$ledger" ] || return 1
+	command -v jq >/dev/null || return 1
+	jq -es 'length == 1 and (.[0] |
+		.schema_version == 1 and .kind == "wrtix-owned-resources" and
+		(.files | type == "array" and length <= 128 and all(.[]; type == "string") and
+			length == (unique | length) and index("etc/config/dhcp") != null))' "$ledger" >/dev/null 2>&1
+}
+
 if [ -n "$(uci -q get dhcp.odhcpd)" ]; then
 	commit=0
 
-	if [ -z "$(uci -q get dhcp.odhcpd.leasedir)" ]; then
+	# Existing odhcpd lease exports still need the new directory.
+	uci_drop_option odhcpd leasefile && commit=1
+	uci_drop_option odhcpd leasetrigger && commit=1
+	if [ -z "$(uci -q get dhcp.odhcpd.leasedir)" ] &&
+	   { [ "$commit" -eq 1 ] || ! wrtix_manages_dhcp; }; then
 		uci set dhcp.odhcpd.leasedir=/tmp/odhcpd/leases
 		commit=1
 	fi
@@ -26,8 +43,6 @@ if [ -n "$(uci -q get dhcp.odhcpd)" ]; then
 	# Options odhcpd no longer supports
 	uci_drop_option dhcp dhcpv4_forcereconf && commit=1
 	uci_drop_option odhcpd enable_tz && commit=1
-	uci_drop_option odhcpd leasefile && commit=1
-	uci_drop_option odhcpd leasetrigger && commit=1
 
 	[ "$commit" -eq 1 ] && uci commit dhcp
 
