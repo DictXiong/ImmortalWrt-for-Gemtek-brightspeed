@@ -18,6 +18,13 @@ selection, and `arp-scan` with its MAC vendor database for on-demand LAN
 diagnostics. `arp-scan` does not run a background service. These packages are
 required by both build-configuration and installed-package manifest checks.
 
+Both roles use BBR by default for new TCP connections on the router.
+The `kmod-tcp-bbr` package loads `tcp_bbr` and sets
+`net.ipv4.tcp_congestion_control=bbr` in `/etc/sysctl.d/12-tcp-bbr.conf`.
+Settings in `/etc/sysctl.conf` take precedence. Check the active default with
+`sysctl -n net.ipv4.tcp_congestion_control`. For bridged and routed traffic,
+each endpoint selects its own congestion control algorithm.
+
 The AN7581 development baseline keeps the CPU clock supplied by boot firmware.
 Linux CPU DVFS, governor/maximum-frequency controls and the `cpufreq` package
 are disabled following naoki's

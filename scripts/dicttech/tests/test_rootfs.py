@@ -97,6 +97,9 @@ class RootfsChecks(unittest.TestCase):
         for relative, source in check.GENERATOR_FILES.items():
             target = self.root / relative; target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(check.REPO / source, target)
+        bbr = self.root / 'etc/sysctl.d/12-tcp-bbr.conf'
+        bbr.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(check.REPO / 'package/kernel/linux/files/sysctl-tcp-bbr.conf', bbr)
         (self.root / 'etc/wrtix').mkdir(mode=0o700)
         (self.root / 'etc/xr1710g-full').write_text('XR1710G Full\n')
         (self.root / 'etc/xr1710g-network-role').write_text('gateway\n')
@@ -340,6 +343,13 @@ class RootfsChecks(unittest.TestCase):
                 path.write_text(rule.replace(original, replacement))
                 with self.assertRaisesRegex(check.RootfsError, 'site-specific firewall address'):
                     check.check_rootfs(self.root)
+
+    def test_bbr_default_is_required(self):
+        bbr = self.root / 'etc/sysctl.d/12-tcp-bbr.conf'
+        self.assertIn('net.ipv4.tcp_congestion_control=bbr', bbr.read_text().splitlines())
+        bbr.write_text('net.ipv4.tcp_congestion_control=cubic\n')
+        with self.assertRaisesRegex(check.RootfsError, 'differ from authoritative source'):
+            check.check_rootfs(self.root)
 
     def test_stale_runtime_and_changed_default_config_fail(self):
         for relative in ('usr/libexec/wrtix/agent', 'usr/lib/wrtmesh/helper.sh', 'etc/config/wrtmesh'):

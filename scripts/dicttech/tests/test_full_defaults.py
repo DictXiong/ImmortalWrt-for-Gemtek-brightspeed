@@ -179,7 +179,8 @@ elif args[0]!='commit': sys.exit(5)
         with self.assertRaisesRegex(ValueError, 'requested device and layout'):
             policy.config(w1701k, 'ubi')
         complete = w1701k.read_text()
-        for package in ('luci-theme-maofan', 'luci-app-maofan', 'maofan-data', 'maofan-stun', 'luci-theme-glass'):
+        for package in ('luci-theme-maofan', 'luci-app-maofan', 'maofan-data', 'maofan-stun',
+                        'luci-theme-glass', 'kmod-tcp-bbr'):
             with self.subTest(package=package):
                 w1701k.write_text(complete.replace(f'CONFIG_PACKAGE_{package}=y\n', ''))
                 with self.assertRaisesRegex(ValueError, package):

@@ -581,6 +581,7 @@ def check_rootfs(rootfs, source_root=REPO, manifest=None, role=None):
     for relative in ('etc/wrtix/managed.json', 'etc/dropbear/key', 'etc/ssh/key', 'www/wrtmesh', 'lib/wifi/mac80211.uc'):
         safe_ancestors(rootfs, relative)
     mapping = profile_map(source_root)
+    mapping['etc/sysctl.d/12-tcp-bbr.conf'] = source_root / 'package/kernel/linux/files/sysctl-tcp-bbr.conf'
     mapping.update(roaming_map(source_root))
     wisp = wisp_map(source_root)
     mapping.update(wisp)

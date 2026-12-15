@@ -29,7 +29,8 @@ REQUIRED = {
     'ppp', 'ppp-mod-pppoe', 'luci-proto-ppp', 'kmod-crypto-hw-eip93',
     'kmod-crypto-cbc', 'kmod-crypto-ctr', 'kmod-crypto-ecb',
     'kmod-tun', 'openvpn-openssl', 'luci-proto-openvpn',
-    'bridger', 'kmod-sched-cake', 'tc-full', 'kmod-nfnetlink-queue', 'kmod-nft-queue',
+    'bridger', 'kmod-sched-cake', 'kmod-tcp-bbr', 'tc-full',
+    'kmod-nfnetlink-queue', 'kmod-nft-queue',
 }
 FORBIDDEN = {
     # The AN7581 baseline keeps the boot firmware clock after CPU DVFS faults.
