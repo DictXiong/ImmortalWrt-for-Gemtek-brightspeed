@@ -55,6 +55,8 @@ PY
   qemu-aarch64 -L "$rootfs" "$rootfs/usr/bin/ucode" -L "$rootfs/usr/lib/ucode" \
    -L "$rootfs/usr/share/ucode" package/dicttech/wisp/tests/policy.uc \
    2>&1 | tee "$reports/dicttech-wisp-policy-tests.log"
+  python3 scripts/dicttech/tests/test_upgrade_migrations.py "$rootfs" \
+   2>&1 | tee "$reports/dicttech-upgrade-migration-tests.log"
   python3 scripts/dicttech/tests/test_wireless_accounting.py "$rootfs" \
    2>&1 | tee "$reports/dicttech-wireless-accounting-tests.log"
   python3 scripts/dicttech/tests/wifihistory/test_history.py --ucode "$ucode" \
