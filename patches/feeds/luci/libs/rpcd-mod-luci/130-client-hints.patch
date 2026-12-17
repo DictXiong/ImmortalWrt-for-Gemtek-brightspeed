@@ -1,0 +1,332 @@
+diff --git a/libs/rpcd-mod-luci/Makefile b/libs/rpcd-mod-luci/Makefile
+index c5ed101..cf3db3c 100644
+--- a/libs/rpcd-mod-luci/Makefile
++++ b/libs/rpcd-mod-luci/Makefile
+@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=rpcd-mod-luci
+ PKG_VERSION:=20240305
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ PKG_MAINTAINER:=Jo-Philipp Wich <jo@mein.io>
+ 
+ PKG_LICENSE:=Apache-2.0
+diff --git a/libs/rpcd-mod-luci/src/luci.c b/libs/rpcd-mod-luci/src/luci.c
+index 2abb5a8..475396b 100644
+--- a/libs/rpcd-mod-luci/src/luci.c
++++ b/libs/rpcd-mod-luci/src/luci.c
+@@ -31,6 +31,8 @@
+ #include <net/if.h>
+ #include <arpa/inet.h>
+ #include <sys/types.h>
++#include <fcntl.h>
++#include <sys/stat.h>
+ #include <netinet/in.h>
+ #include <netinet/ether.h>
+ #include <linux/rtnetlink.h>
+@@ -1191,7 +1193,8 @@ rpc_luci_get_wireless_devices(struct ubus_context *ctx,
+ 
+ struct host_hint {
+ 	struct avl_node avl;
+-	char *hostname;
++	char *hostname, *vendor;
++	const char *name_source;
+ 	struct avl_tree ipaddrs;
+ 	struct avl_tree ip6addrs;
+ };
+@@ -1201,6 +1204,7 @@ struct host_hint {
+ 
+ /* higher (larger) priority addresses are listed first */
+ #define HOST_HINT_PRIO_NL            10 /* neighbor table */
++#define HOST_HINT_PRIO_CACHE         20 /* client-hints */
+ #define HOST_HINT_PRIO_ETHER         50 /* /etc/ethers */
+ #define HOST_HINT_PRIO_LEASEFILE    100 /* dhcp leasefile */
+ #define HOST_HINT_PRIO_IFADDRS      200 /* getifaddrs() */
+@@ -1423,6 +1427,172 @@ out:
+ 		nlmsg_free(msg);
+ }
+ 
++static void
++host_hint_name(struct host_hint *hint, const char *name, const char *source)
++{
++	if (!hint->hostname && name && *name && strcmp(name, "*") && strcmp(name, "-")) {
++		hint->hostname = strdup(name);
++		hint->name_source = source;
++	}
++}
++
++static const char *
++client_hint_string(struct blob_attr *attr)
++{
++	const char *value;
++
++	if (!attr || blobmsg_type(attr) != BLOBMSG_TYPE_STRING)
++		return NULL;
++
++	value = blobmsg_get_string(attr);
++	if (!*value || strlen(value) > 192)
++		return NULL;
++
++	for (const char *p = value; *p; p++)
++		if (iscntrl((unsigned char)*p))
++			return NULL;
++
++	return value;
++}
++
++/* Only inherit a name when active links agree on a live binding. */
++static const char *
++host_hint_link_name(struct reply_context *rctx, struct blob_attr *links, const char *source)
++{
++	struct blob_attr *cur;
++	struct host_hint *link;
++	const char *name = NULL;
++	int rem, count = 0;
++
++	blobmsg_for_each_attr(cur, links, rem) {
++		if (++count > 16)
++			break;
++		if (blobmsg_type(cur) != BLOBMSG_TYPE_STRING)
++			continue;
++
++		link = avl_find_element(&rctx->avl, blobmsg_get_string(cur), link, avl);
++		if (!link || !link->hostname || strcmp(link->name_source, source))
++			continue;
++		if (name && strcmp(name, link->hostname))
++			return NULL;
++
++		name = link->hostname;
++	}
++
++	return name;
++}
++
++static void
++rpc_luci_merge_client_hint(struct reply_context *rctx, struct blob_attr *row)
++{
++	enum { NAME, SOURCE, VENDOR, LINKS, IPV4, IPV6, __MAX };
++	static const struct blobmsg_policy policy[__MAX] = {
++		[NAME]   = { "name", BLOBMSG_TYPE_STRING },
++		[SOURCE] = { "name_source", BLOBMSG_TYPE_STRING },
++		[VENDOR] = { "vendor", BLOBMSG_TYPE_STRING },
++		[LINKS]  = { "links", BLOBMSG_TYPE_ARRAY },
++		[IPV4]   = { "ipv4", BLOBMSG_TYPE_STRING },
++		[IPV6]   = { "ipv6", BLOBMSG_TYPE_STRING },
++	};
++	struct blob_attr *tb[__MAX];
++	struct ether_addr ea;
++	struct host_hint *hint;
++	struct in_addr in;
++	struct in6_addr in6;
++	const char *val;
++
++	if (blobmsg_type(row) != BLOBMSG_TYPE_TABLE ||
++	    strlen(blobmsg_name(row)) != 17 || !ether_aton_r(blobmsg_name(row), &ea) ||
++	    ea_empty(&ea) || (ea.ether_addr_octet[0] & 1))
++		return;
++
++	blobmsg_parse(policy, __MAX, tb, blobmsg_data(row), blobmsg_data_len(row));
++	hint = rpc_luci_get_host_hint(rctx, &ea);
++	if (!hint)
++		return;
++
++	val = client_hint_string(tb[VENDOR]);
++	if (val && !hint->vendor)
++		hint->vendor = strdup(val);
++
++	if (!hint->hostname && tb[LINKS])
++		host_hint_name(hint, host_hint_link_name(rctx, tb[LINKS], "static"), "static");
++	if (!hint->hostname && tb[LINKS])
++		host_hint_name(hint, host_hint_link_name(rctx, tb[LINKS], "dhcp"), "dhcp");
++
++	val = client_hint_string(tb[SOURCE]);
++	if (val && !strcmp(val, "dns"))
++		host_hint_name(hint, client_hint_string(tb[NAME]), "dns");
++	else if (val && !strcmp(val, "mdns"))
++		host_hint_name(hint, client_hint_string(tb[NAME]), "mdns");
++
++	val = client_hint_string(tb[IPV4]);
++	if (val && inet_pton(AF_INET, val, &in) == 1)
++		rpc_luci_add_host_hint_ipaddr(hint, HOST_HINT_PRIO_CACHE, &in);
++
++	val = client_hint_string(tb[IPV6]);
++	if (val && inet_pton(AF_INET6, val, &in6) == 1)
++		rpc_luci_add_host_hint_ip6addr(hint, HOST_HINT_PRIO_CACHE, &in6);
++}
++
++/* The sampler replaces a root-only tmpfs file atomically. Use boot time here
++ * and in the sampler so NTP corrections cannot revive expired records. */
++static void
++rpc_luci_get_client_hints(struct reply_context *rctx)
++{
++	enum { VERSION, AT, TTL, HOSTS, __MAX };
++	static const struct blobmsg_policy policy[__MAX] = {
++		[VERSION] = { "version", BLOBMSG_TYPE_INT32 },
++		[AT]      = { "at", BLOBMSG_TYPE_INT32 },
++		[TTL]     = { "ttl", BLOBMSG_TYPE_INT32 },
++		[HOSTS]   = { "hosts", BLOBMSG_TYPE_TABLE },
++	};
++	struct blob_attr *tb[__MAX], *row;
++	struct blob_buf buf = {};
++	struct timespec now;
++	struct stat st;
++	uint32_t at, ttl;
++	int fd, rem, count = 0;
++	char *data = NULL;
++
++	fd = open("/var/run/client-hints/hosts.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
++	if (fd < 0)
++		return;
++
++	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid || (st.st_mode & 077) ||
++	    st.st_size <= 0 || st.st_size > 524288 || clock_gettime(CLOCK_BOOTTIME, &now))
++		goto out;
++
++	data = malloc(st.st_size + 1);
++	if (!data || read(fd, data, st.st_size) != st.st_size)
++		goto out;
++
++	data[st.st_size] = 0;
++	blob_buf_init(&buf, 0);
++	if (!blobmsg_add_json_from_string(&buf, data))
++		goto out;
++
++	blobmsg_parse(policy, __MAX, tb, blob_data(buf.head), blob_len(buf.head));
++	if (!tb[VERSION] || !tb[AT] || !tb[TTL] || !tb[HOSTS] || blobmsg_get_u32(tb[VERSION]) != 1)
++		goto out;
++
++	at = blobmsg_get_u32(tb[AT]);
++	ttl = blobmsg_get_u32(tb[TTL]);
++	if (!at || at > now.tv_sec || ttl < 30 || ttl > 900 || now.tv_sec - at >= ttl)
++		goto out;
++
++	blobmsg_for_each_attr(row, tb[HOSTS], rem) {
++		if (++count > 512)
++			break;
++		rpc_luci_merge_client_hint(rctx, row);
++	}
++
++out:
++	blob_buf_free(&buf);
++	free(data);
++	close(fd);
++}
++
+ static void
+ rpc_luci_get_host_hints_ether(struct reply_context *rctx)
+ {
+@@ -1451,8 +1621,8 @@ rpc_luci_get_host_hints_ether(struct reply_context *rctx)
+ 		if (inet_pton(AF_INET, p, &in) == 1) {
+ 			rpc_luci_add_host_hint_ipaddr(hint, HOST_HINT_PRIO_ETHER, &in);
+ 		}
+-		else if (*p && !hint->hostname) {
+-			hint->hostname = strdup(p);
++		else {
++			host_hint_name(hint, p, "ethers");
+ 		}
+ 	}
+ 
+@@ -1497,7 +1667,7 @@ rpc_luci_get_host_hints_uci(struct reply_context *rctx)
+ 		ptr.o = NULL;
+ 
+ 		if (!uci_lookup_ptr(uci, &ptr, NULL, true) && ptr.o != NULL &&
+-			ptr.o->type != UCI_TYPE_STRING)
++			ptr.o->type == UCI_TYPE_STRING)
+ 			n = ptr.o->v.string;
+ 		else
+ 			n = NULL;
+@@ -1532,8 +1702,7 @@ rpc_luci_get_host_hints_uci(struct reply_context *rctx)
+ 				if (in.s_addr != 0)
+ 					rpc_luci_add_host_hint_ipaddr(hint, HOST_HINT_PRIO_STATIC_LEASE, &in);
+ 
+-				if (n && !hint->hostname)
+-					hint->hostname = strdup(n);
++				host_hint_name(hint, n, "static");
+ 			}
+ 		}
+ 		else if (ptr.o->type == UCI_TYPE_LIST) {
+@@ -1546,8 +1715,7 @@ rpc_luci_get_host_hints_uci(struct reply_context *rctx)
+ 				if (in.s_addr != 0)
+ 					rpc_luci_add_host_hint_ipaddr(hint, HOST_HINT_PRIO_STATIC_LEASE, &in);
+ 
+-				if (n && !hint->hostname)
+-					hint->hostname = strdup(n);
++				host_hint_name(hint, n, "static");
+ 			}
+ 		}
+ 	}
+@@ -1555,7 +1723,7 @@ rpc_luci_get_host_hints_uci(struct reply_context *rctx)
+ 	lease_open();
+ 
+ 	while ((lease = lease_next()) != NULL) {
+-		if (ea_empty(&lease->mac))
++		if (lease->expire == 0 || ea_empty(&lease->mac))
+ 			continue;
+ 
+ 		hint = rpc_luci_get_host_hint(rctx, &lease->mac);
+@@ -1570,8 +1738,7 @@ rpc_luci_get_host_hints_uci(struct reply_context *rctx)
+ 				rpc_luci_add_host_hint_ip6addr(hint, HOST_HINT_PRIO_LEASEFILE, &lease->addr[i].in6);
+ 		}
+ 
+-		if (lease->hostname && !hint->hostname)
+-			hint->hostname = strdup(lease->hostname);
++		host_hint_name(hint, lease->hostname, "dhcp");
+ 	}
+ 
+ 	lease_close();
+@@ -1681,8 +1848,7 @@ rpc_luci_get_host_hints_rrdns_cb(struct ubus_request *req, int type,
+ 				avl_for_each_element(&rctx->avl, hint, avl) {
+ 					avl_for_each_element(&hint->ip6addrs, addr, avl) {
+ 						if (!memcmp(&addr->addr.in6, &in6, sizeof(in6))) {
+-							if (!hint->hostname)
+-								hint->hostname = strdup(blobmsg_get_string(cur));
++							host_hint_name(hint, blobmsg_get_string(cur), "dns");
+ 
+ 							break;
+ 						}
+@@ -1693,8 +1859,7 @@ rpc_luci_get_host_hints_rrdns_cb(struct ubus_request *req, int type,
+ 				avl_for_each_element(&rctx->avl, hint, avl) {
+ 					avl_for_each_element(&hint->ipaddrs, addr, avl) {
+ 						if (addr->addr.in.s_addr == in.s_addr) {
+-							free(hint->hostname);
+-							hint->hostname = strdup(blobmsg_get_string(cur));
++							host_hint_name(hint, blobmsg_get_string(cur), "dns");
+ 							break;
+ 						}
+ 					}
+@@ -1794,13 +1959,18 @@ rpc_luci_get_host_hints_finish(struct reply_context *rctx)
+ 
+ 		blobmsg_close_array(&rctx->blob, a);
+ 
+-		if (hint->hostname)
++		if (hint->hostname) {
+ 			blobmsg_add_string(&rctx->blob, "name", hint->hostname);
++			blobmsg_add_string(&rctx->blob, "name_source", hint->name_source);
++		}
++
++		if (hint->vendor)
++			blobmsg_add_string(&rctx->blob, "vendor", hint->vendor);
+ 
+ 		blobmsg_close_table(&rctx->blob, o);
+ 
+-		if (hint->hostname)
+-			free(hint->hostname);
++		free(hint->hostname);
++		free(hint->vendor);
+ 
+ 		free(hint);
+ 	}
+@@ -1822,6 +1992,13 @@ rpc_luci_get_host_hints(struct ubus_context *ctx, struct ubus_object *obj,
+ 	rpc_luci_get_host_hints_uci(rctx);
+ 	rpc_luci_get_host_hints_ether(rctx);
+ 	rpc_luci_get_host_hints_ifaddrs(rctx);
++	/* Never start per-page lookups when the background resolver is installed,
++	 * including during boot, after a timeout or when explicitly disabled. */
++	if (access("/etc/config/client_hints", F_OK) == 0) {
++		rpc_luci_get_client_hints(rctx);
++		return rpc_luci_get_host_hints_finish(rctx);
++	}
++
+ 	rpc_luci_get_host_hints_rrdns(rctx);
+ 
+ 	return UBUS_STATUS_OK;

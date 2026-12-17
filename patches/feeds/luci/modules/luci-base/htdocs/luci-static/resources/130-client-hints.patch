@@ -1,0 +1,55 @@
+diff --git a/modules/luci-base/htdocs/luci-static/resources/network.js b/modules/luci-base/htdocs/luci-static/resources/network.js
+index b5e4c2b..c7a118c 100644
+--- a/modules/luci-base/htdocs/luci-static/resources/network.js
++++ b/modules/luci-base/htdocs/luci-static/resources/network.js
+@@ -1796,6 +1796,15 @@ Hosts = baseclass.extend(/** @lends LuCI.network.Hosts.prototype */ {
+ 		this.hosts = hosts;
+ 	},
+ 
++	_byMAC(mac) {
++		return this.hosts[mac] || this.hosts[String(mac).toUpperCase()];
++	},
++
++	/** Return the MAC vendor when supplied by the host hint service. */
++	getVendorByMACAddr(mac) {
++		return this._byMAC(mac)?.vendor || null;
++	},
++
+ 	/**
+ 	 * Look up the hostname associated with the given MAC address.
+ 	 *
+@@ -1808,9 +1817,7 @@ Hosts = baseclass.extend(/** @lends LuCI.network.Hosts.prototype */ {
+ 	 * the corresponding host.
+ 	 */
+ 	getHostnameByMACAddr(mac) {
+-		return this.hosts[mac]
+-			? (this.hosts[mac].name || null)
+-			: null;
++		return this._byMAC(mac)?.name || null;
+ 	},
+ 
+ 	/**
+@@ -1825,9 +1832,8 @@ Hosts = baseclass.extend(/** @lends LuCI.network.Hosts.prototype */ {
+ 	 * the corresponding host.
+ 	 */
+ 	getIPAddrByMACAddr(mac) {
+-		return this.hosts[mac]
+-			? (L.toArray(this.hosts[mac].ipaddrs || this.hosts[mac].ipv4)[0] || null)
+-			: null;
++		const host = this._byMAC(mac);
++		return L.toArray(host?.ipaddrs || host?.ipv4)[0] || null;
+ 	},
+ 
+ 	/**
+@@ -1842,9 +1848,8 @@ Hosts = baseclass.extend(/** @lends LuCI.network.Hosts.prototype */ {
+ 	 * the corresponding host.
+ 	 */
+ 	getIP6AddrByMACAddr(mac) {
+-		return this.hosts[mac]
+-			? (L.toArray(this.hosts[mac].ip6addrs || this.hosts[mac].ipv6)[0] || null)
+-			: null;
++		const host = this._byMAC(mac);
++		return L.toArray(host?.ip6addrs || host?.ipv6)[0] || null;
+ 	},
+ 
+ 	/**

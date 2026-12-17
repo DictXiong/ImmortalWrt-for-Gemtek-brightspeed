@@ -44,6 +44,9 @@ root = sys.argv[1]
 print(shlex.join(['qemu-aarch64', '-L', root, root + '/usr/bin/ucode', '-L', root + '/usr/lib/ucode']))
 PY
   )
+  qemu-aarch64 -L "$rootfs" "$rootfs/usr/bin/ucode" -L "$rootfs/usr/lib/ucode" \
+   -L "$rootfs/usr/share/ucode" package/dicttech/client-hints/tests/hints.uc \
+   2>&1 | tee "$reports/dicttech-client-hints-tests.log"
   python3 package/dicttech/wisp/tests/catalog.py --ucode "$ucode" \
    2>&1 | tee "$reports/dicttech-wisp-catalog-tests.log"
   python3 package/dicttech/wisp/tests/enterprise.py --ucode "$ucode" \

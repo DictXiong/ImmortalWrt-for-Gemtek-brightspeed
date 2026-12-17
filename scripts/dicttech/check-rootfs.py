@@ -213,6 +213,16 @@ def roaming_map(source_root):
     return mapping
 
 
+def client_hints_map(source_root):
+    files = source_root / 'package/dicttech/client-hints/files'
+    return {
+        'etc/config/client_hints': files / 'client_hints.config',
+        'etc/init.d/client-hints': files / 'client-hints.init',
+        'usr/share/ucode/client-hints/main.uc': files / 'main.uc',
+        'usr/share/ucode/client-hints/hints.uc': files / 'hints.uc',
+    }
+
+
 def wisp_map(source_root):
     package = source_root / 'package/dicttech/wisp'
     # The station writer resolves credentials and the supplicant reports EAP
@@ -506,6 +516,7 @@ def manifest_policy(source_root, path):
 RPC_CODE_ROOTS = ('usr/share/rpcd/ucode', 'usr/lib/rpcd', 'usr/libexec/rpcd',
                   'usr/share/ucode/luci', 'usr/lib/ucode/luci')
 RPC_REQUIRED_FILES = ('usr/share/rpcd/ucode/luci', 'usr/lib/rpcd/ucode.so',
+                      'usr/lib/rpcd/rrdns.so', 'usr/lib/ucode/resolv.so', 'usr/lib/ucode/netaddr.so',
                       'usr/lib/rpcd/luci.so', 'usr/libexec/rpcd/luci.airoha_npu',
                       'usr/libexec/rpcd/luci.fan', 'usr/lib/ucode/luci/core.so',
                       'usr/share/ucode/luci/sys.uc', 'usr/share/ucode/luci/version.uc',
@@ -592,8 +603,9 @@ def check_rootfs(rootfs, source_root=REPO, manifest=None, role=None):
     mapping = profile_map(source_root)
     mapping['etc/sysctl.d/12-tcp-bbr.conf'] = source_root / 'package/kernel/linux/files/sysctl-tcp-bbr.conf'
     mapping.update(roaming_map(source_root))
-    wisp = wisp_map(source_root)
-    mapping.update(wisp)
+    services = {'WISP': wisp_map(source_root), 'client-hints': client_hints_map(source_root)}
+    for files in services.values():
+        mapping.update(files)
     mapping.update(maofan_map(source_root))
     cli = cli_map(source_root)
     mapping.update(cli)
@@ -616,11 +628,12 @@ def check_rootfs(rootfs, source_root=REPO, manifest=None, role=None):
         rows.append(compare_bytes(compiled_translation(source_root, name), rootfs / translation, translation))
         require((rootfs / translation).stat().st_mode & 0o7777 == 0o644,
                 f'{name} translation has unexpected mode')
-    for relative in wisp:
-        mode = 0o755 if relative.startswith(('etc/init.d/', 'usr/libexec/')) else (
-            0o600 if relative.startswith('etc/config/') else 0o644)
-        require((rootfs / relative).stat().st_mode & 0o7777 == mode,
-                'invalid installed WISP file mode: ' + relative)
+    for name, files in services.items():
+        for relative in files:
+            mode = 0o755 if relative.startswith(('etc/init.d/', 'usr/libexec/')) else (
+                0o600 if relative.startswith('etc/config/') else 0o644)
+            require((rootfs / relative).stat().st_mode & 0o7777 == mode,
+                    f'invalid installed {name} file mode: {relative}')
     for relative in cli:
         require((rootfs / relative).stat().st_mode & 0o7777 == 0o644,
                 'invalid installed CLI file mode: ' + relative)

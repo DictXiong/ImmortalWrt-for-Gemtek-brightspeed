@@ -1,0 +1,22 @@
+diff --git a/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js b/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js
+index 8406a1a5..2fa2d1fd 100644
+--- a/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js
++++ b/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js
+@@ -266,7 +266,7 @@ return baseclass.extend({
+ 
+ 			for (let k = 0; k < networks[i].assoclist.length; k++) {
+ 				const bss = networks[i].assoclist[k];
+-				const name = hosthints.getHostnameByMACAddr(bss.mac);
++				const name = hosthints.getHostnameByMACAddr(bss.mac) || hosthints.getVendorByMACAddr?.(bss.mac);
+ 				const ipv4 = hosthints.getIPAddrByMACAddr(bss.mac);
+ 				const ipv6 = hosthints.getIP6AddrByMACAddr(bss.mac);
+ 
+@@ -304,7 +304,7 @@ return baseclass.extend({
+ 				else if (name && (ipv4 || ipv6))
+ 					hint = '%h <span class="hide-xs">(%s)</span>'.format(name, ipv4 || ipv6);
+ 				else
+-					hint = name || ipv4 || ipv6 || '?';
++					hint = name ? '%h'.format(name) : (ipv4 || ipv6 || '?');
+ 
+ 				const row = [
+ 					E('span', {

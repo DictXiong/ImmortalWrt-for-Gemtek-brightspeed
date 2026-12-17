@@ -101,6 +101,63 @@ STUN request only after confirmation. The theme leaves accounting settings
 and DHCP leases to the system. Theme updates follow the signed firmware and
 package workflow.
 
+## Client names on an AP or gateway
+
+LuCI reads static DHCP bindings and active local leases on each request.
+For an unnamed multi-link device (MLD), it also checks the MACs of its
+active links. Both roles include `client-hints`, which refreshes link
+associations, DNS PTR, mDNS and vendor hints in RAM every 30 seconds.
+Opening a status page triggers no network queries. DNS takes precedence
+over mDNS. Wi-Fi history keeps the last known hostname and shows a vendor
+only when no hostname is available.
+
+To name an unidentified client, edit its name in MaoFan's device details
+and save. This name is local to MaoFan on that device. The details show the
+original hostname and its source when available. Clear the field and save to
+restore the automatic name. The edit leaves DHCP, DNS and Mesh reports
+unchanged. A rotating private MAC may appear as a new client.
+
+The default network is `lan`. Its ARP and IPv6 neighbor entries associate
+addresses with MACs. The sampler reads the local `umdns hosts` cache for
+matching `.local` names. It does not scan the subnet or copy guest addresses.
+Make sure [umdns listens on the intended logical network](umdns-netifd-addresses.md).
+For ordinary PTR queries it uses an on-link DNS server advertised on that
+network, or the explicitly configured server.
+
+A bridge may know the wireless station but have no neighbor entry for it.
+If the gateway already maintains a private DNS zone with MAC aliases, add
+both options below to the existing `config settings 'main'` section. Do not
+enable them until the gateway answers locally and the guest resolver is
+isolated. There is no default zone or server.
+
+```uci
+        option server '192.0.2.1'
+        option mac_dns_domain 'clients.home.arpa'
+```
+
+Run `/etc/init.d/client-hints reload` after editing the settings.
+For station `02:00:00:00:00:41`, the AP asks that resolver for A and AAAA
+records of `m-020000000041.clients.home.arpa` and looks up each address
+by PTR. For example, a Kea gateway with `leaseDNS` can publish
+`reserved-pc.clients.home.arpa` for a matching active reservation even
+when the client sends no hostname. The AP displays `reserved-pc` with
+source `dns`. Ordinary OpenWrt DHCP does not create MAC aliases automatically.
+The AP uses only attached prefixes, tries active MLD links and skips
+ambiguous results. A synthetic PTR
+is never used as the display name. Enabling aliases exposes MAC addresses
+to the specified resolver and its logs. To stop, remove both options and
+reload the service before removing the zone on the gateway.
+
+On the device, check `ubus call luci-rpc getHostHints` for `name`,
+`name_source`, `vendor`, `ipaddrs` and `ip6addrs`.
+Unknown metadata is omitted. Check `ubus call umdns hosts '{"array":true}'`
+for addresses that can be matched. Both commands can expose personal data.
+The bounded cache is `/var/run/client-hints/hosts.json`. After three
+missed refresh intervals LuCI ignores it and keeps native static and DHCP
+hints. In `/etc/config/client_hints`, set `option dns '0'` or `option mdns '0'`
+to disable individual resolvers, or `option enabled '0'` to stop sampling.
+Reload the service after changes.
+
 ## Wireless WAN (WISP)
 
 See the [travel guide](wisp.en.md) or [中文说明](wisp.md). Both images contain

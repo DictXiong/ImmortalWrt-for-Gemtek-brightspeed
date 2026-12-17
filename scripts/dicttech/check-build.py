@@ -15,6 +15,7 @@ REQUIRED = {
     'wrtix-agent', 'xr1710g-full', 'xr1710g-cli', 'wrtmesh', 'wisp', 'luci-app-wisp', 'wpad-mesh-mbedtls', 'hostapd-utils', 'jq',
     'airoha-an7581-mt7996-board',
     'curl', 'coreutils-timeout', 'flock', 'umdns', 'arp-scan', 'arp-scan-database',
+    'client-hints',
     'firewall4', 'kmod-nft-bridge',
     'kmod-nft-offload', 'luci-app-mlo', 'luci-app-airoha-fancontrol',
     'luci-app-airoha-npu', 'luci-theme-glass', 'dropbear', 'uhttpd',

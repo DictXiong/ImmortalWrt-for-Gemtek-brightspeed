@@ -90,7 +90,7 @@ class RootfsChecks(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(translation)
             target.chmod(0o644)
-        for relative, source in check.wisp_map(check.REPO).items():
+        for relative, source in {**check.wisp_map(check.REPO), **check.client_hints_map(check.REPO)}.items():
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
@@ -172,6 +172,11 @@ class RootfsChecks(unittest.TestCase):
         with self.assertRaisesRegex(check.RootfsError, 'obsolete MaoFan component'):
             check.check_rootfs(self.root)
 
+    def test_client_hints_config_is_private(self):
+        (self.root / 'etc/config/client_hints').chmod(0o644)
+        with self.assertRaisesRegex(check.RootfsError, 'client-hints file mode'):
+            check.check_rootfs(self.root)
+
     def test_wisp_private_state_and_defaults(self):
         local = self.root / 'etc/config/wisp_local'
         local.chmod(0o644)
@@ -189,6 +194,9 @@ class RootfsChecks(unittest.TestCase):
                          'etc/uci-defaults/95-dicttech-theme',
                          'usr/lib/lua/luci/i18n/wrtmesh.zh-cn.lmo',
                          'usr/lib/lua/luci/i18n/wisp.zh-cn.lmo',
+                         'usr/share/ucode/client-hints/hints.uc',
+                         'usr/share/ucode/client-hints/main.uc',
+                         'etc/init.d/client-hints',
                          'usr/share/ucode/wisp/catalog.uc',
                          'usr/share/ucode/wisp/eap.uc',
                          'usr/share/ucode/wifi/supplicant.uc',

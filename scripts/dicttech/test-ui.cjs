@@ -80,6 +80,8 @@ function stageFiles(args, stage) {
     ['dropdown-ui', 'feeds/luci', 'modules/luci-base/htdocs/luci-static/resources/ui.js', 'www/luci-static/resources/ui.js', manifest.feed_luci_revision],
     ['dropdown-theme', 'feeds/glass', 'htdocs/luci-static/glass/css/cascade.css', 'www/luci-static/glass/css/cascade.css', manifest.feed_glass_revision],
     ['footer-branding', 'feeds/glass', 'ucode/template/themes/glass/footer.ut', 'usr/share/ucode/luci/template/themes/glass/footer.ut', manifest.feed_glass_revision],
+    ['client-hints', 'feeds/luci', 'modules/luci-base/htdocs/luci-static/resources/network.js', 'www/luci-static/resources/network.js', manifest.feed_luci_revision],
+    ['wifi-names', 'feeds/luci', 'modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js', 'www/luci-static/resources/view/status/include/60_wifi.js', manifest.feed_luci_revision],
     ['wifi-history', 'feeds/luci', 'applications/luci-app-wifihistory/htdocs/luci-static/resources/view/status/wifihistory.js', 'www/luci-static/resources/view/status/wifihistory.js', manifest.feed_luci_revision],
     ['mlo-widths', '', 'package/emortal/luci-app-mlo/htdocs/luci-static/resources/view/mlo.js', 'www/luci-static/resources/view/mlo.js', null]
   ];
@@ -121,6 +123,44 @@ function checkFooterBranding(stage) {
     originalTemplatePreserved: true, additionalCSS: false };
 }
 
+function checkClientHints(stage) {
+  const source = file => fs.readFileSync(path.join(stage, 'candidate/www/luci-static/resources', file), 'utf8');
+  let hosts, cell;
+  const env = {
+    _: text => text,
+    rpc: { declare: () => () => {} },
+    L: { resource: file => file, toArray: value => [].concat(value ?? []) },
+    baseclass: { extend(proto) {
+      if (proto.getHostnameByMACAddr) hosts = Object.create(proto);
+      return proto;
+    } },
+    view: { extend: proto => proto },
+    E: (tag, attrs, children) => children,
+    cbi_update_table: (table, rows) => { cell = rows[0][2]; }
+  };
+  const load = file => vm.runInNewContext('(function(){\n' + source(file) + '\n})()', env, { filename: file });
+  load('network.js');
+  const mac = '02:00:00:00:00:ab';
+  const row = { name: 'tv <b>test</b>', vendor: 'Brand', ipaddrs: ['192.0.2.1'], ip6addrs: ['fd00::1'] };
+  hosts.__init__({ [mac.toUpperCase()]: row });
+  assert.equal(hosts.getHostnameByMACAddr(mac), row.name);
+  assert.equal(hosts.getVendorByMACAddr(mac), row.vendor);
+  assert.equal(hosts.getIPAddrByMACAddr(mac), row.ipaddrs[0]);
+  assert.equal(hosts.getIP6AddrByMACAddr(mac), row.ip6addrs[0]);
+  assert.equal(hosts.getVendorByMACAddr('02:00:00:00:00:CD'), null);
+
+  const history = load('view/status/wifihistory.js');
+  const render = station => {
+    history.updateTable(null, [{ mac, ...station }]);
+    assert.ok(Array.isArray(cell), 'LuCI treats array children as literal text');
+    return cell[0];
+  };
+  assert.equal(render({ hostname: row.name, vendor: row.vendor }), row.name);
+  assert.equal(render({ vendor: row.vendor, ipv4: '192.0.2.1' }), 'Brand (192.0.2.1)');
+  assert.equal(render({ ipv4: '192.0.2.1', ipv6: 'fd00::1' }), '192.0.2.1, fd00::1');
+  return { passed: true };
+}
+
 function runHarness(stage, name, env = {}) {
   const result = spawnSync(process.execPath, [path.join(stage, name)], {
     cwd: stage, env: { ...process.env, ...env }, encoding: 'utf8',
@@ -153,8 +193,9 @@ async function main() {
   try {
     report.sourceSHA = stageFiles(args, stage);
     report.branding = checkFooterBranding(stage);
+    report.clientHints = checkClientHints(stage);
     report.syntax = [];
-    for (const file of ['ui.js', 'view/network/wireless.js', 'view/mlo.js']) {
+    for (const file of ['ui.js', 'view/network/wireless.js', 'view/mlo.js', 'view/status/include/60_wifi.js']) {
       const source = fs.readFileSync(path.join(stage, 'candidate/www/luci-static/resources', file), 'utf8');
       // LuCI modules use top-level return; parse inside a function without executing.
       new vm.Script('(function(){\n' + source + '\n})', { filename: file });
@@ -174,7 +215,7 @@ async function main() {
       report.browser = { status: 'SKIP', reason: dependency.reason };
       report.skipped.push('desktop_and_touch_real_Chromium_dropdown_DOM');
     }
-    report.passed = report.branding.passed && report.radio.passed && report.mlo.passed &&
+    report.passed = report.clientHints.passed && report.branding.passed && report.radio.passed && report.mlo.passed &&
       (dependency.available ? report.browser.passed : !args.requireBrowser);
     if (!report.passed) process.exitCode = 1;
   } catch (error) {

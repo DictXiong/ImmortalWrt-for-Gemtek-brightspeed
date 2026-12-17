@@ -469,6 +469,24 @@
  		});
  
  		const table = document.querySelector('#wifi_assoclist_table');
+@@ -731,7 +503,7 @@
+ 
+ 		radios.forEach(zone => {
+ 			const bss = zone;
+-			const name = hosts.getHostnameByMACAddr(bss.mac);
++			const name = hosts.getHostnameByMACAddr(bss.mac) || hosts.getVendorByMACAddr?.(bss.mac);
+ 			const ipv4 = hosts.getIPAddrByMACAddr(bss.mac);
+ 			const ipv6 = hosts.getIP6AddrByMACAddr(bss.mac);
+ 
+@@ -742,7 +514,7 @@
+ 			else if (name && (ipv4 ?? ipv6))
+ 				hint = `${'%h'.format(name)} <span class="hide-xs">(${ipv4 || ipv6})</span>`;
+ 			else
+-				hint = name || ipv4 || ipv6 || '?';
++				hint = name ? '%h'.format(name) : (ipv4 || ipv6 || '?');
+ 
+ 			let row = [
+ 				E('span', {
 @@ -926,6 +698,9 @@
  		};
  

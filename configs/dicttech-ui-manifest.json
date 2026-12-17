@@ -7,7 +7,7 @@
     "device-settings": {
       "target": "modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js",
       "source_sha256": "2a3ef93ca7b8c10393f05d9bf60c0cb5f5a37aef70799eabedbfb9c5159dfc16",
-      "patched_sha256": "7ebb6ac5ac5bd6bb6e501d18d39a258df35eacb8625a4d652a5b97270509b1fe",
+      "patched_sha256": "475c6bfbe59a54235107bd91f85b24c5a92500b16820feff2afbaae414e3325c",
       "patch": "patches/feeds/luci/modules/luci-mod-network/htdocs/luci-static/resources/view/network/110-dicttech-shared-radio-settings.patch"
     },
     "dropdown-ui": {
@@ -33,10 +33,22 @@
       "patched_sha256": "08858f848583218c1aa95570f93ef6edf1b9e9ef8a4d6ecdf8bc17556231fbb0",
       "patch": "patches/feeds/glass/ucode/template/themes/glass/110-xr1710g-full-edition-footer.patch"
     },
+    "client-hints": {
+      "target": "modules/luci-base/htdocs/luci-static/resources/network.js",
+      "source_sha256": "d4303b7775ad19b670e8978d1560b05616cc6cabb3dba01ec162bc9918b7f96a",
+      "patched_sha256": "723eba2ab45c5777320de67d051760a37789f86c0cf414f3d775009b88c72445",
+      "patch": "patches/feeds/luci/modules/luci-base/htdocs/luci-static/resources/130-client-hints.patch"
+    },
+    "wifi-names": {
+      "target": "modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/60_wifi.js",
+      "source_sha256": "2c8d3596258a3f12eef431327496866339e7150b6b49d68131c41508f9c2c659",
+      "patched_sha256": "49c8da9262eae003789ac84cbb93f1a6b7adbdd7ed6f0ac138585a4d1730a430",
+      "patch": "patches/feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/130-client-hints.patch"
+    },
     "wifi-history": {
       "target": "applications/luci-app-wifihistory/htdocs/luci-static/resources/view/status/wifihistory.js",
       "source_sha256": "0a1596fe36395ac2316f23e80db2753e86783e6bd62c911afe96aed278d1d50a",
-      "patched_sha256": "6e3fb952a53ec1a506aacbce1941557307ffce8f1abe8aeb48c40243faa6d7b0",
+      "patched_sha256": "5bbc2d19b5ce871092415e97ce40417d87afc458e7a58a3751bbe9532b871b8d",
       "patch": "patches/feeds/luci/applications/luci-app-wifihistory/120-dicttech-bounded-mld-history.patch"
     },
     "factory-status": {

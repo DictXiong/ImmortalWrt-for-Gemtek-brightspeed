@@ -1,8 +1,8 @@
 diff --git a/applications/luci-app-wifihistory/htdocs/luci-static/resources/view/status/wifihistory.js b/applications/luci-app-wifihistory/htdocs/luci-static/resources/view/status/wifihistory.js
-index 076c97a..6991336 100644
+index 076c97a..cf5b842 100644
 --- a/applications/luci-app-wifihistory/htdocs/luci-static/resources/view/status/wifihistory.js
 +++ b/applications/luci-app-wifihistory/htdocs/luci-static/resources/view/status/wifihistory.js
-@@ -1,181 +1,210 @@
+@@ -1,181 +1,204 @@
  'use strict';
  'require view';
  'require poll';
@@ -67,15 +67,18 @@ index 076c97a..6991336 100644
  		const rows = [];
  
  		for (const s of stations) {
- 			let hint;
- 			if (s.hostname && s.ipv4 && s.ipv6)
- 				hint = '%s (%s, %s)'.format(s.hostname, s.ipv4, s.ipv6);
- 			else if (s.hostname && (s.ipv4 || s.ipv6))
- 				hint = '%s (%s)'.format(s.hostname, s.ipv4 || s.ipv6);
- 			else if (s.ipv4 || s.ipv6)
- 				hint = s.ipv4 || s.ipv6;
- 			else
- 				hint = '-';
+-			let hint;
+-			if (s.hostname && s.ipv4 && s.ipv6)
+-				hint = '%s (%s, %s)'.format(s.hostname, s.ipv4, s.ipv6);
+-			else if (s.hostname && (s.ipv4 || s.ipv6))
+-				hint = '%s (%s)'.format(s.hostname, s.ipv4 || s.ipv6);
+-			else if (s.ipv4 || s.ipv6)
+-				hint = s.ipv4 || s.ipv6;
+-			else
+-				hint = '-';
++			const name = s.hostname || s.vendor;
++			const addresses = [ s.ipv4, s.ipv6 ].filter(Boolean).join(', ');
++			const hint = name && addresses ? name + ' (' + addresses + ')' : (name || addresses || '-');
  
  			let sig_value = '-';
  			let sig_title = '';
@@ -124,7 +127,8 @@ index 076c97a..6991336 100644
  					E('span', {}, [ ' ', s.connected ? _('Yes') : _('No') ])
  				]),
  				s.mac,
- 				hint,
+-				hint,
++				E('span', {}, [ hint ]),
  				s.network || '-',
  				E('span', { 'title': sig_title }, sig_value),
  				formatDate(s.first_seen),
@@ -389,10 +393,10 @@ index 2811c68..cc960de 100755
  	procd_add_reload_trigger "wireless"
  }
 diff --git a/applications/luci-app-wifihistory/root/usr/sbin/wifihistory b/applications/luci-app-wifihistory/root/usr/sbin/wifihistory
-index c0cfcd2..fc11448 100755
+index c0cfcd2..39245dc 100755
 --- a/applications/luci-app-wifihistory/root/usr/sbin/wifihistory
 +++ b/applications/luci-app-wifihistory/root/usr/sbin/wifihistory
-@@ -1,124 +1,180 @@
+@@ -1,124 +1,185 @@
  #!/usr/bin/env ucode
 -
 +// Apache-2.0; based on the upstream LuCI WiFi station history collector.
@@ -478,7 +482,7 @@ index c0cfcd2..fc11448 100755
 +		if (!mac || type(row) != 'object' || !last || last < now - RETENTION_SECONDS)
 +			continue;
 +		push(rows, {
-+			mac: mac, hostname: bounded_text(row.hostname, 128),
++			mac: mac, hostname: bounded_text(row.hostname, 192), vendor: bounded_text(row.vendor, 192),
 +			ipv4: bounded_text(row.ipv4, 64), ipv6: bounded_text(row.ipv6, 80),
 +			network: bounded_text(row.network, 128), ifname: bounded_text(row.ifname, 15),
 +			connected: row.connected == true,
@@ -606,18 +610,23 @@ index c0cfcd2..fc11448 100755
 +		for (let row in rows) {
 +			let mac = mac_address(row?.mac);
 +			if (!mac) continue;
-+			let hint = normalized_hints[mac];
-+			for (let link in row?.links || [])
-+				hint = hint || normalized_hints[mac_address(link?.address)];
-+			let existing = history[mac] || history[lc(mac)];
++			// A vendor-only MLD entry must not hide a link hostname or address.
++			let existing = history[mac];
++			let hostname, vendor, ipv4, ipv6;
++			for (let id in [mac, ...map(row.links || [], link => mac_address(link?.address))]) {
++				let hint = normalized_hints[id];
++				hostname ||= bounded_text(hint?.name, 192);
++				vendor ||= bounded_text(hint?.vendor, 192);
++				ipv4 ||= bounded_text(hint?.ipaddrs?.[0], 64);
++				ipv6 ||= bounded_text(hint?.ip6addrs?.[0], 80);
++			}
 +			let first = timestamp(existing?.first_seen);
 +			if (!first || first > now) first = now;
 +			seen_macs[mac] = true;
 +			history[mac] = {
 +				mac: mac,
-+				hostname: bounded_text(hint?.name, 128) || bounded_text(existing?.hostname, 128),
-+				ipv4: bounded_text(hint?.ipaddrs?.[0], 64) || bounded_text(existing?.ipv4, 64),
-+				ipv6: bounded_text(hint?.ip6addrs?.[0], 80) || bounded_text(existing?.ipv6, 80),
++				hostname: hostname || existing?.hostname, vendor,
++				ipv4: ipv4 || existing?.ipv4, ipv6: ipv6 || existing?.ipv6,
 +				network: ssid, ifname: ifname, connected: true,
 +				signal: signal_dbm(row?.signal), noise: signal_dbm(row?.noise),
 +				first_seen: first, last_seen: now

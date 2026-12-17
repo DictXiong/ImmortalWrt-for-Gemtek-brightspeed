@@ -113,6 +113,7 @@ function connect() {
         return row
 
     def test_c7_mld_aggregate_and_link_hints(self):
+        self.fixture['calls']['luci-rpc.getHostHints']['02:aa:bb:cc:dd:ee'] = {'vendor': 'Brand'}
         history = self.poll()
         self.assertEqual(list(history), ['02:AA:BB:CC:DD:EE'])
         row = history['02:AA:BB:CC:DD:EE']
@@ -120,11 +121,23 @@ function connect() {
         self.assertEqual((row['ipv4'], row['ipv6']), ('192.0.2.23', '2001:db8::23'))
         calls = self.read('calls.json')
         self.assertEqual(calls.count('hostapd.ap-mld0.get_clients'), 1)
+        self.assertEqual(calls.count('luci-rpc.getHostHints'), 1)
         self.assertFalse(any(call.startswith('iwinfo.') for call in calls))
         self.assertEqual(self.read('status.json')['stations'], 1)
         self.assertEqual(stat.S_IMODE(self.history_dir.stat().st_mode), 0o700)
         for filename in ('history.json', 'status.json'):
             self.assertEqual(stat.S_IMODE((self.history_dir / filename).stat().st_mode), 0o600)
+
+    def test_vendor_is_separate_from_the_recorded_hostname(self):
+        mac = '02:AA:BB:CC:DD:EE'
+        hint = {'vendor': 'Brand'}
+        self.fixture['calls']['luci-rpc.getHostHints'] = {mac: hint}
+        row = self.poll()[mac]
+        self.assertEqual((row['hostname'], row['vendor']), ('', 'Brand'))
+        hint['name'] = 'laptop'
+        self.assertEqual(self.poll()[mac]['hostname'], 'laptop')
+        del hint['name']
+        self.assertEqual(self.poll()[mac]['hostname'], 'laptop')
 
     def test_empty_sample_disconnects_and_rejoin_preserves_first_seen(self):
         self.write_history({'02:aa:bb:cc:dd:ee': self.old_row()})
