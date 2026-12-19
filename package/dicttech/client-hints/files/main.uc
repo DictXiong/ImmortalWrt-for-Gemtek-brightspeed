@@ -7,22 +7,15 @@ import * as uci from 'uci';
 import * as rtnl from 'rtnl';
 import * as uloop from 'uloop';
 import * as resolv from 'resolv';
-import { collect, enabled, interfaces } from './hints.uc';
+import { collect, interfaces, load_settings } from './hints.uc';
 
 const state = '/var/run/client-hints/';
-const settings = uci.cursor().get_all('client_hints', 'main') ?? {};
-const network = settings.network ?? 'lan';
-const interval = max(10, min(300, int(settings.interval ?? '30')));
+const settings = load_settings(uci.cursor().get_all('client_hints') ?? {});
+const { network, interval } = settings;
 const vendors = {};
 
-if (!enabled(settings.enabled) || !match(network, /^[a-zA-Z0-9_]{1,32}$/))
+if (!settings.enabled || !match(network, /^[a-zA-Z0-9_]{1,32}$/))
 	exit(0);
-
-function wireless_interfaces(runtime) {
-	let rows = [];
-	uci.cursor().foreach('wireless', 'wifi-iface', row => { push(rows, row); });
-	return interfaces(network, rows, runtime);
-}
 
 // Retain only prefixes currently needed. Do not identify locally administered
 // addresses by vendor. Prefer a more specific MA-S or MA-M over an OUI.
@@ -88,9 +81,10 @@ function sample() {
 			lan.route = [...(lan.route ?? []), ...(v6.route ?? [])];
 			lan['dns-server'] = [...(lan['dns-server'] ?? []), ...(v6['dns-server'] ?? [])];
 		}
-		let aps = wireless_interfaces(call('network.wireless', 'status'));
-		for (let iface in slice(aps, 0, 64))
-			push(stations, call('hostapd.' + iface, 'get_clients').clients ?? {});
+		let wireless = uci.cursor().get_all('wireless') ?? {};
+		let aps = interfaces(settings.networks, wireless, call('network.wireless', 'status'));
+		for (let iface in slice(keys(aps), 0, 64))
+			push(stations, { network: aps[iface], clients: call('hostapd.' + iface, 'get_clients').clients ?? {} });
 		let r = rtnl.const;
 		for (let family in [r.AF_INET, r.AF_INET6]) {
 			let entries = rtnl.request(r.RTM_GETNEIGH, r.NLM_F_DUMP, { family });
@@ -99,7 +93,7 @@ function sample() {
 	}
 	let hosts = collect({
 		lan, settings, stations, neighbours,
-		mdns: enabled(settings.mdns) ? call('umdns', 'hosts', { array: true }) : {}
+		mdns: settings.mdns ? call('umdns', 'hosts', { array: true }) : {}
 	}, forward, (server, addrs) => call('network.rrdns', 'lookup', { server, addrs, timeout: 800, limit: 32 }));
 	bus.disconnect();
 	add_vendors(hosts);

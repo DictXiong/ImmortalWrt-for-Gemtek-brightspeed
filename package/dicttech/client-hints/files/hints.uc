@@ -19,7 +19,7 @@ export function mac(value) {
 };
 
 function text(value) {
-	return type(value) == 'string' && length(value) <= 192 && index(value, '\x00') < 0 &&
+	return type(value) == 'string' && length(value) <= 254 && index(value, '\x00') < 0 &&
 		!match(value, /[[:cntrl:]]/) ? trim(value) : null;
 }
 
@@ -32,25 +32,59 @@ function domain(value) {
 	return lc(value);
 }
 
-function name(value, zone) {
+function name(value, zone, require_zone) {
 	let s = text(value);
 	if (!s) return null;
 	s = replace(s, /\.$/, '');
 	if (zone && substr(lc(s), -length(zone)-1) == '.' + zone)
 		s = substr(s, 0, length(s)-length(zone)-1);
-	return !s || s == '*' || s == '-' || match(s, /^m-[0-9a-f]{12}(\.|$)/i) ? null : s;
+	else if (require_zone)
+		return null;
+	return !s || length(s) > 192 || s == '*' || s == '-' || match(s, /^m-[0-9a-f]{12}(\.|$)/i) ? null : s;
 }
 
-// Netifd may report multiple link interfaces belonging to a single hostapd
-// object. Only use AP sections attached exclusively to the selected LAN.
-export function interfaces(network, sections, runtime) {
-	let selected = {}, names = {}, blocked = {};
-	for (let s in sections) {
+// Bind each configured network to its DNS zone once per UCI reload. Only
+// the management network learns its on-link prefixes and DNS at runtime.
+export function load_settings(config) {
+	let main = config.main ?? {};
+	let network = main.network ?? 'lan';
+	let dns = enabled(main.dns);
+	let zone = dns && main.server ? domain(main.mac_dns_domain) : null;
+	let networks = { [network]: { zone } };
+	for (let id, row in config) {
+		if (!zone || row['.type'] != 'network' || row['.anonymous'] || id == network ||
+		    !match(id, /^[a-z0-9-]{1,32}$/)) continue;
+		let subzone = domain(id + '.' + zone);
+		if (!subzone) continue;
+		let ranges = [];
+		for (let cidr in list(row.subnet)) {
+			try {
+				let prefix = net.new(cidr);
+				if (prefix?.prefix() > 0) push(ranges, prefix);
+			} catch (e) {}
+		}
+		if (length(ranges)) networks[id] = { zone: subzone, ranges };
+	}
+	return {
+		enabled: enabled(main.enabled), interval: max(10, min(300, int(main.interval ?? '30'))),
+		network, networks, dns, mdns: enabled(main.mdns), server: main.server
+	};
+};
+
+// All links of a hostapd object must belong to the same configured network.
+export function interfaces(networks, sections, runtime) {
+	function bind(map, iface, network) {
+		map[iface] = iface in map && map[iface] !== network ? null : network;
+	}
+
+	let selected = {}, names = {};
+	for (let id, s in sections) {
+		if (s['.type'] != 'wifi-iface') continue;
 		let nets = list(s.network);
-		let ok = s.mode == 'ap' && !enabled(s.disabled ?? '0') && length(nets) == 1 && nets[0] == network;
-		selected[s['.name']] = ok;
-		if (s.ifname)
-			names[s.ifname] = ok;
+		let network = s.mode == 'ap' && !enabled(s.disabled ?? '0') && length(nets) == 1 &&
+			nets[0] in networks ? nets[0] : null;
+		selected[id] = network;
+		if (s.ifname) bind(names, s.ifname, network);
 	}
 	let result = {};
 	for (let _, radio in runtime) {
@@ -58,12 +92,12 @@ export function interfaces(network, sections, runtime) {
 			let iface = replace(row.ifname ?? '', /_link[0-9]{1,2}$/, '');
 			if (!match(iface, /^[a-zA-Z0-9_.-]{1,15}$/))
 				continue;
-			let ok = row.section ? selected[row.section] : names[iface];
-			if (ok) result[iface] = true;
-			else blocked[iface] = true;
+			bind(result, iface, row.section ? selected[row.section] : names[iface]);
 		}
 	}
-	return filter(keys(result), k => !blocked[k]);
+	for (let iface in result)
+		if (!result[iface]) delete result[iface];
+	return result;
 };
 
 function address(raw) {
@@ -82,7 +116,13 @@ function unique(map, key, value) {
 		map[key] = key in map && map[key] !== value ? null : value;
 }
 
-function endpoint(lan, settings) {
+function contains(ranges, ip) {
+	for (let range in ranges)
+		if (range.contains(ip)) return true;
+	return false;
+}
+
+function endpoint(lan, configured) {
 	let ranges = [];
 	for (let row in [...array(lan['ipv4-address']), ...array(lan['ipv6-address'])]) {
 		let ip = address(row?.address), mask = int(row?.mask);
@@ -107,43 +147,43 @@ function endpoint(lan, settings) {
 			}
 		}
 	}
-	function on_lan(ip) {
-		for (let range in ranges)
-			if (range.contains(ip)) return true;
-		return false;
-	}
 	// MAC aliases may only go to an explicitly configured, on-link resolver.
 	// Never let resolv.query() fall back to a public or WAN nameserver.
 	let server;
-	for (let raw in settings.server ? [settings.server] : array(lan['dns-server'])) {
+	for (let raw in configured ? [configured] : array(lan['dns-server'])) {
 		let ip = address(raw);
-		if (ip && on_lan(ip)) {
+		if (ip && contains(ranges, ip)) {
 			server = ip;
 			break;
 		}
 	}
-	return { server, on_lan, zone: settings.server && server ? domain(settings.mac_dns_domain) : null };
+	return { server, ranges };
 }
 
 export function collect(data, lookup, reverse) {
 	let settings = data.settings;
-	let ep = enabled(settings.dns) ? endpoint(data.lan, settings) : {};
+	let lan = settings.networks[settings.network];
+	let { server, ranges } = settings.dns ? endpoint(data.lan, settings.server) : {};
 	let owners = {}, by_addr = {}, nodes = {};
 
-	function node(key) {
+	function node(key, network) {
 		if (!key || (!(key in nodes) && length(nodes) >= limit))
 			return null;
-		return nodes[key] ??= { id: key, ips: {} };
+		return nodes[key] ??= { id: key, network, ips: {} };
 	}
-	for (let clients in data.stations) {
-		for (let key, row in clients) {
+	for (let ap in data.stations) {
+		let scope = settings.networks[ap.network];
+		if (!scope) continue;
+		for (let key, row in ap.clients) {
 			if (!row?.assoc || !row.authorized) continue;
 			let primary = mac(row.mld_addr) ?? mac(key);
-			if (!node(primary)) continue;
-			unique(owners, primary, primary);
-			unique(owners, mac(key), primary);
+			let sta = node(primary, scope);
+			if (!sta) continue;
+			if (sta.network !== scope) sta.network = null;
+			unique(owners, primary, sta);
+			unique(owners, mac(key), sta);
 			for (let link in slice(array(row.links), 0, 16))
-				unique(owners, mac(link?.address), primary);
+				unique(owners, mac(link?.address), sta);
 		}
 	}
 
@@ -152,9 +192,10 @@ export function collect(data, lookup, reverse) {
 		    !(row.state & 0xde) || (row.state & 0x21)) continue;
 		let id = mac(row.lladdr), ip = address(row.dst);
 		if (!id || !ip) continue;
-		let sta = node(id in owners ? owners[id] : id);
-		if (!sta) continue;
-		unique(by_addr, ip, sta.id);
+		let sta = id in owners ? owners[id] : node(id, lan);
+		// A main LAN neighbour may outlive a move to a different SSID.
+		if (!sta || sta.network !== lan) continue;
+		unique(by_addr, ip, sta);
 		if (length(sta.ips) < 16)
 			sta.ips[ip] = 'neighbor';
 	}
@@ -162,40 +203,40 @@ export function collect(data, lookup, reverse) {
 	let queries = {}, ptr = {}, mdns = {};
 	// Keep link identities, never a copy of a DHCP lease. rpcd matches these
 	// keys against its live static bindings and unexpired leases on each read.
-	for (let id, primary in owners) {
-		if (!primary) continue;
-		let sta = nodes[primary];
-		if (id != primary && length(sta.links) < 16)
+	for (let id, sta in owners) {
+		if (!sta?.network) continue;
+		if (id != sta.id && length(sta.links) < 16)
 			push(sta.links ??= [], uc(id));
-		if (ep.zone && length(queries) < limit)
-			queries['m-' + replace(id, /:/g, '') + '.' + ep.zone] = sta;
+		if (server && sta.network.zone && length(queries) < limit)
+			queries['m-' + replace(id, /:/g, '') + '.' + sta.network.zone] = sta;
 	}
 
 	if (length(queries)) {
-		let answers = lookup(ep.server, keys(queries));
+		let answers = lookup(server, keys(queries));
 		for (let q, sta in queries) {
 			let ans = answers[q];
 			for (let raw in [...array(ans?.A), ...array(ans?.AAAA)]) {
 				let ip = address(raw);
-				if (ip && ep.on_lan(ip))
+				if (ip && contains(sta.network.ranges ?? ranges, ip) &&
+				    (sta.network === lan || !contains(ranges, ip)))
 					unique(sta.aliases ??= {}, index(ip, ':') < 0 ? 'v4' : 'v6', ip);
 			}
 		}
 		for (let _, sta in nodes) {
 			for (let ip in values(sta.aliases ?? {})) {
 				if (!ip) continue;
-				unique(by_addr, ip, sta.id);
+				unique(by_addr, ip, sta);
 				sta.ips[ip] = 'dns';
 			}
 		}
 	}
-	if (ep.server) {
+	if (server) {
 		let addresses = filter(keys(by_addr), ip => by_addr[ip] && !match(ip, /^fe[89ab]/) &&
-			ep.on_lan(ip));
+			(by_addr[ip].network !== lan || contains(ranges, ip)));
 		if (length(addresses))
-			ptr = reverse(ep.server, slice(addresses, 0, limit));
+			ptr = reverse(server, slice(addresses, 0, limit));
 	}
-	if (enabled(settings.mdns)) {
+	if (settings.mdns) {
 		for (let host, item in data.mdns) {
 			if (!match(host, /\.local\.?$/i)) continue;
 			for (let ip in [...array(item?.ipv4), ...array(item?.ipv6)])
@@ -205,15 +246,17 @@ export function collect(data, lookup, reverse) {
 
 	let result = {};
 	for (let _, sta in nodes) {
+		if (!sta.network) continue;
 		let hint = {}, names = {};
 		if (sta.links) hint.links = sta.links;
 		for (let ip, source in sta.ips) {
-			if (by_addr[ip] != sta.id) continue;
+			if (by_addr[ip] !== sta) continue;
 			let field = index(ip, ':') < 0 ? 'ipv4' : 'ipv6';
 			if (!hint[field] || source == 'dns' || match(hint[field], /^fe[89ab]/))
 				hint[field] = ip;
-			unique(names, 'dns', name(ptr[ip], ep.zone));
-			unique(names, 'mdns', mdns[ip]);
+			unique(names, 'dns', name(ptr[ip], sta.network.zone, sta.network !== lan));
+			if (sta.network === lan)
+				unique(names, 'mdns', mdns[ip]);
 		}
 		if (names.dns || names.mdns) {
 			hint.name = names.dns || names.mdns;

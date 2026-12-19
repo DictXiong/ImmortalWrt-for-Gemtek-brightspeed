@@ -119,7 +119,7 @@ unchanged. A rotating private MAC may appear as a new client.
 
 The default network is `lan`. Its ARP and IPv6 neighbor entries associate
 addresses with MACs. The sampler reads the local `umdns hosts` cache for
-matching `.local` names. It does not scan the subnet or copy guest addresses.
+matching `.local` names. It does not scan the subnet.
 Make sure [umdns listens on the intended logical network](umdns-netifd-addresses.md).
 For ordinary PTR queries it uses an on-link DNS server advertised on that
 network, or the explicitly configured server.
@@ -142,11 +142,32 @@ by PTR. For example, a Kea gateway with `leaseDNS` can publish
 `reserved-pc.clients.home.arpa` for a matching active reservation even
 when the client sends no hostname. The AP displays `reserved-pc` with
 source `dns`. Ordinary OpenWrt DHCP does not create MAC aliases automatically.
-The AP uses only attached prefixes, tries active MLD links and skips
-ambiguous results. A synthetic PTR
-is never used as the display name. Enabling aliases exposes MAC addresses
-to the specified resolver and its logs. To stop, remove both options and
-reload the service before removing the zone on the gateway.
+For the main network the AP accepts only on-link addresses. It tries
+active MLD links, skips ambiguous results and ignores synthetic PTR names.
+Enabling aliases exposes MAC addresses to the specified resolver and its logs.
+To stop, remove both options and reload the service before removing the zone
+on the gateway.
+
+For a bridged guest SSID, the same LAN resolver can publish guest leases
+under `guest.clients.home.arpa`. Add a section named after the logical
+network in `/etc/config/client_hints` and replace the example prefixes
+with its actual DHCP subnets.
+
+```uci
+config network 'guest'
+        list subnet '198.51.100.0/24'
+        list subnet '2001:db8:2::/64'
+```
+
+Reload `client-hints` to apply the prefixes. Each sample checks the current
+wireless bindings, including all links of a multi-link device. On an AP
+interface bound exclusively to `guest`, the station above uses
+`m-020000000041.guest.clients.home.arpa`.
+The sampler accepts only addresses in the configured guest prefixes and
+PTR names in the guest subdomain. It ignores stale LAN neighbors and LAN
+mDNS names for these stations. The AP needs no guest IP or guest DNS listener.
+Keep the LAN resolver inaccessible to guests. Anyone with access to that
+resolver can look up guest records. Treat client-supplied names as untrusted.
 
 On the device, check `ubus call luci-rpc getHostHints` for `name`,
 `name_source`, `vendor`, `ipaddrs` and `ip6addrs`.
