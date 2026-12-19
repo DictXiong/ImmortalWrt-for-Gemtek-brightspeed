@@ -1,0 +1,77 @@
+name: LLVM for BPF
+
+on:
+  push:
+    tags: ['llvm-bpf-*-r*']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check the release tag against the OpenWrt recipe
+        run: python3 scripts/dicttech/llvm_bpf.py check-tag
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential flex bison gawk gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync unzip wget file xsltproc zlib1g-dev zstd
+      - name: Test archive validation
+        run: python3 scripts/dicttech/tests/test_llvm_bpf.py
+      - name: Build only the host LLVM tools and the native OpenWrt tarball
+        run: |
+          SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+          export SOURCE_DATE_EPOCH
+          printf '%s\n' CONFIG_DEVEL=y CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y CONFIG_SDK_LLVM_BPF=y > .config
+          make defconfig RECURSIVE_DEP_IS_ERROR=1
+          grep -Fx CONFIG_USE_LLVM_BUILD=y .config
+          grep -Fx CONFIG_SDK_LLVM_BPF=y .config
+          make -j"$(nproc)" tools/llvm-bpf/compile
+          make target/llvm-bpf/compile
+      - name: Test the relocated toolchain and record its inputs
+        run: python3 scripts/dicttech/llvm_bpf.py package "$RUNNER_TEMP/llvm-release"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: llvm-bpf
+          path: ${{ runner.temp }}/llvm-release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: llvm-bpf
+          path: dist
+      - name: Verify the release payload
+        run: cd dist && sha256sum --strict -c sha256sums
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+          create-storage-record: false
+      - name: Publish a tool prerelease without changing Latest
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
+            --title "LLVM for BPF · $GITHUB_REF_NAME (Linux x86-64)" \
+            --notes "仅供 Linux x86-64 主机编译 eBPF，不能刷入设备。源码提交 $GITHUB_SHA。[构建记录]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT)" \
+            dist/*
