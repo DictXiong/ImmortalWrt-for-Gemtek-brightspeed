@@ -1,0 +1,16 @@
+{
+  "version": "22.1.3",
+  "source_sha256": "2488c33a959eafba1c44f253e5bbe7ac958eb53fa626298a3a5f4b87373767cd",
+  "recipe_sha256": "4d10f50496f1a7b19106cf948247e972cb9f53192164f5214818bcf855ae8f2c",
+  "host": "Linux-x86_64",
+  "asset": "llvm-bpf-22.1.3.Linux-x86_64.tar.zst",
+  "schema": 1,
+  "repository": "DictXiong/ImmortalWrt-for-Gemtek-brightspeed",
+  "tag": "llvm-bpf-22.1.3-r1",
+  "commit": "c994d06b60d38a401a32f880a62365a03605aa8d",
+  "run_id": 50467680594,
+  "attempt": 1,
+  "sha256": "9d07ef14a895145712f00da656c6d2daf57319296bb8859aa1cb2ca8c9ffb602",
+  "size": 53682232,
+  "tree_sha256": "6f60bdee7fefa3a3ddaee2a802876bb830ec8575559fd221b557aa03862c907d"
+}
