@@ -111,9 +111,9 @@ class ReleaseTests(unittest.TestCase):
     def pair(self,**kwargs):
         self.artifact('gateway');self.artifact('ap',**kwargs)
 
-    def assemble(self, *, layouts=None):
+    def assemble(self, *, layouts=None, llvm_pin=None):
         r.assemble(self.inputs,self.output(),self.head,self.base,self.tree,
-                   layouts=layouts or {'xr1710g': 'legacy'})
+                   layouts=layouts or {'xr1710g': 'legacy'}, llvm_pin=llvm_pin)
 
     def test_both_roles_are_exact_same_source_without_moving_branches(self):
         before=r.git(self.repo,'show-ref')
@@ -124,6 +124,46 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(receipt['role'],role);self.assertEqual(receipt['flavor'],'full')
             self.assertEqual(receipt['schema_version'],r.ARTIFACT_SCHEMA);r.source_check(directory,receipt)
         self.assertEqual(r.git(self.repo,'show-ref'),before)
+
+    def test_reject_mixed_llvm_inputs(self):
+        self.artifact('ap', extra={'audit/image.llvm.audit.json': json.dumps(
+            dict(passed=True, mode='prebuilt', toolchain={'version':'22.1.3'})).encode()})
+        self.artifact('gateway', extra={'audit/image.llvm.audit.json': json.dumps(
+            dict(passed=True, mode='source', toolchain={'version':'22.1.3'})).encode()})
+        with self.assertRaisesRegex(ValueError, 'different LLVM inputs'):
+            self.assemble()
+
+    def test_failed_llvm_audit_is_rejected(self):
+        self.pair(extra={'audit/image.llvm.audit.json': b'{"passed":false}'})
+        with self.assertRaisesRegex(ValueError, 'Invalid LLVM audit'):
+            self.assemble()
+
+    def test_pinned_release_requires_llvm_audits(self):
+        self.pair()
+        pin = self.root/'llvm-bpf.json'
+        pin.write_text('{"version":"22.1.3"}')
+        with self.assertRaisesRegex(ValueError, 'Invalid LLVM audit'):
+            self.assemble(llvm_pin=pin)
+
+    def test_source_build_can_bypass_a_broken_llvm_pin(self):
+        pin = self.root/'llvm-bpf.json'
+        pin.write_text('broken')
+        for role in ('ap', 'gateway'):
+            self.artifact(role, extra={'audit/image.llvm.audit.json': json.dumps(
+                dict(passed=True, mode='source', toolchain={'version': '22.1.3'})).encode()})
+        self.assemble(llvm_pin=pin)
+
+    def test_prebuilt_audits_must_match_release_pin(self):
+        pin = self.root/'llvm-bpf.json'
+        toolchain = {'version': '22.1.3', 'sha256': '1'*64}
+        for role in ('ap', 'gateway'):
+            self.artifact(role, extra={'audit/image.llvm.audit.json': json.dumps(
+                dict(passed=True, mode='prebuilt', toolchain=toolchain)).encode()})
+        pin.write_text(json.dumps(dict(toolchain, sha256='2'*64)))
+        with self.assertRaisesRegex(ValueError, 'LLVM differs from release pin'):
+            self.assemble(llvm_pin=pin)
+        pin.write_text(json.dumps(toolchain))
+        self.assemble(llvm_pin=pin)
 
     def test_wrong_firmware_variant_is_rejected(self):
         self.pair(variant='router')

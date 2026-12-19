@@ -21,6 +21,63 @@
 
 ## 本地构建与发布校验
 
+### 本机 Docker 编译与工具链缓存
+
+在固件仓库中运行 `scripts/dicttech/build-local.py`。脚本只读取指定提交（默认 `HEAD`），不会编入未提交的修改。构建前确认本机有可信的 Linux x86-64 构建镜像和对应的依赖仓库。默认使用同级 `wrtix`、`wrtmesh`，也可设置 `WRTIX_SOURCE`、`WRTMESH_SOURCE`，两个仓库中都要有锁定提交。
+
+```sh
+# 四套固件，首次允许取回缺失的固定 feed 和源码包
+python3 scripts/dicttech/build-local.py
+
+# 源码包和 feed 齐全后可禁网，单独构建指定机型和角色
+python3 scripts/dicttech/build-local.py --offline --variant xr1710g-ap --jobs 14
+
+# 指定已提交版本，最多同时编译两套，每套 10 个任务
+python3 scripts/dicttech/build-local.py --revision HEAD --parallel 2 --jobs 10
+```
+
+- 宿主机需要 Python 3.11+（含 `tarfile.data_filter`）、Git、curl、GNU tar、zstd、sha256sum 和本机 Docker。默认镜像名为 `xr1710g-build-env:20261030`，可用 `--image` 指定本机镜像。镜像内使用 root 和 Bash，需具备 Ubuntu 24.04 构建依赖，见 [Actions 的 Install build tools](../.github/workflows/xr1710g-release.yml)。脚本不自动拉取镜像。只对受信任的提交运行。
+- 默认缓存根目录为 `/cache/xr1710g/local-build`，可用 `--cache` 指向源码树外专用的 0700 目录。一个目录同时只允许一轮编译。首次工具链构建用 `--tool-jobs 18`，默认四套并发、每套 `--jobs 7`。根据可用 CPU、内存及磁盘调整并发。容器内固定工作目录为 `/build/source`。
+- `feeds/` 保存固定 Git 对象，`downloads/` 保存下载文件。`llvm/` 按 SHA-256 缓存预编译包。`toolchains/` 只打包独立引导构建安装到 `staging_dir/host` 和 `staging_dir/toolchain-*` 的主机工具、交叉编译器和库。源码构建的 LLVM 随工具链缓存，使用预编译包时则独立安装并将其哈希计入缓存键。镜像 ID、编译脚本与工具源码、生成 Linux 头文件所需的内核版本和通用补丁、有效配置参与缓存键。仅忽略版本标识、角色、设备和两块板的 PHY 选择差异。缓存命中时校验输入和归档 SHA-256，恢复对应源码时间戳，试编 BPF 和 AArch64 程序。缓存损坏会终止本轮，可另选空缓存目录重建。
+- 各变体分别使用 `release.py prepare` 和 `build`，独立生成签名密钥、内核、目标软件包和镜像。每套只使用其对应的 APK。完整四套还会执行 `assemble` 和校验清单复核。该入口不执行额外的 CI 浏览器、网络源码和 QEMU 回归，也不会刷机、上传或发布。
+- 每轮输出在 `runs/<运行 ID>/`。查看 `run.json`、`times.jsonl` 和 `logs/` 核对输入、各阶段时间及错误。单套产物在 `artifacts/<机型>-<角色>/`，四套汇总在 `pair/`。成功时清理临时源码、编译目录和签名私钥。失败保留 `work/` 供排查，该目录可能含私钥，不要复制到公开位置。
+
+### LLVM 预编译工具包
+
+Linux x86-64 的日常固件 CI 和本地 Docker 构建共用 [LLVM 锁定文件](../configs/llvm-bpf.json)。它由独立的 [LLVM for BPF](../.github/workflows/llvm-bpf.yml) 生成，固定仓库、标签、提交、构建运行、LLVM 版本、上游源码包、构建规则、归档大小和 SHA-256，以及安装后的文件摘要。下载地址按锁定标签和文件名构造，构建不查询 Latest。
+
+| 本地 `--llvm` / Actions 手动输入 `llvm` | 行为 |
+| --- | --- |
+| `auto`（默认） | 主机、版本和构建规则匹配时复用固定归档。缺少锁定文件、规则不匹配或离线无归档时使用源码。 |
+| `prebuilt` | 要求匹配的预编译包。离线时也必须已缓存。 |
+| `source` | 不下载工具包，使用 OpenWrt 源码路径。仍可命中本地相同输入的源码工具链缓存。 |
+
+下载失败、摘要不符、解压路径异常或 BPF 试编失败都终止本次构建。检查原因后可显式选 `source`。在新的构建目录运行底层 `release.py prepare` / `build` 默认仍从源码构建。预编译包通过原生 `llvm-bpf/.llvm-version` 参与 `make defconfig`，不修改目标软件包或驱动开关。构建检查 LLVM 选择、文件及 eBPF 生成流程，配套归档的 `audit/*.llvm.audit.json` 记录实际来源。含锁定文件的提交在配对时要求四套审计齐全、来源一致，并核对预编译包与该提交的锁定文件完全一致。
+
+#### 升级 LLVM
+
+1. 检查 `tools/llvm-bpf/Makefile` 中的版本和源码哈希，以及仓库补丁。为审查过的提交推送独立的 `llvm-bpf-<版本>-r<正整数>` 标签。同版重建递增修订号，保留历史标签和附件。普通分支推送和固件日期标签不会触发此工作流。
+2. 工作流只构建主机工具，使用 OpenWrt 的 `tools/llvm-bpf/compile` 和 `target/llvm-bpf/compile`。重定位后试编 BPF，生成构建证明，发布为 `--prerelease --latest=false`。发布任务使用受限的 GitHub Actions 权限，无需固件发布密钥。
+3. 在可信的本地仓库核对新标签、提交和运行，下载到新的临时目录。下例中的 `repo`、`tag`、`sha` 和 `dir` 分别是已确认的仓库、工具标签、完整提交和临时目录。对照原始构建记录，确认 Latest 仍指向正式固件。先验证来源，再更新锁定文件。
+
+```sh
+set -eu
+gh release download "$tag" -R "$repo" --dir "$dir"
+for asset in "$dir"/llvm-bpf-*.tar.zst "$dir/llvm-bpf.json" "$dir/sha256sums" "$dir/LICENSE.TXT"; do
+  gh attestation verify "$asset" -R "$repo" --deny-self-hosted-runners \
+    --signer-workflow "$repo/.github/workflows/llvm-bpf.yml" \
+    --source-ref "refs/tags/$tag" --source-digest "$sha"
+done
+(cd "$dir" && sha256sum --strict -c sha256sums)
+jq -e --arg repo "$repo" --arg tag "$tag" --arg sha "$sha" \
+  '.repository == $repo and .tag == $tag and .commit == $sha' "$dir/llvm-bpf.json"
+cp "$dir/llvm-bpf.json" configs/llvm-bpf.json
+```
+
+将锁定文件纳入待验证的提交，再验证 `--llvm prebuilt` 与源码构建路径。工具包是构建主机用的程序，固件发布仍按下文的四套配对和日期标签流程执行。
+
+### 逐套构建与配对
+
 先提交已审查的源码，再从维护线运行：
 
 ```sh

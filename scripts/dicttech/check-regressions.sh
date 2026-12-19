@@ -17,6 +17,8 @@ case ${1:-} in
  host)
   [[ $# == 1 ]] || usage
   for test in \
+   scripts/dicttech/tests/test_llvm_bpf.py \
+   scripts/dicttech/tests/test_build_local.py \
    scripts/dicttech/tests/test_release.py \
    scripts/dicttech/tests/test_full_defaults.py \
    scripts/dicttech/tests/test_full_cli.py \

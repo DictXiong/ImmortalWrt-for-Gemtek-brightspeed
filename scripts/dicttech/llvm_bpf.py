@@ -79,10 +79,14 @@ def tree_hash(directory):
     return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
 
 
+def verify_archive(archive, info):
+    require(not archive.is_symlink() and archive.is_file() and archive.stat().st_size == info['size']
+            and sha256(archive) == info['sha256'], 'LLVM archive size or SHA-256 mismatch')
+
+
 def unpack(archive, dest, info):
     """Extract only the native llvm-bpf symlink and its versioned directory."""
-    require(archive.stat().st_size == info['size'] and sha256(archive) == info['sha256'],
-            'LLVM archive size or SHA-256 mismatch')
+    verify_archive(archive, info)
     prefix = info['asset'].removesuffix('.tar.zst')
 
     def checked(member, path):
@@ -142,16 +146,103 @@ def package(output):
     print(json.dumps(info, indent=2))
 
 
+def pin(root):
+    info = json.loads((root/'configs'/MANIFEST).read_text())
+    require(info['schema'] == 1 and re.fullmatch(r'[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+', info['repository'])
+            and re.fullmatch(r'\d+\.\d+\.\d+', info['version'])
+            and all(type(info[k]) is int and info[k] > 0 for k in ('size', 'run_id', 'attempt'))
+            and re.fullmatch(r'[0-9a-f]{40}', info['commit'])
+            and all(re.fullmatch(r'[0-9a-f]{64}', info[k])
+                    for k in ('sha256', 'tree_sha256', 'recipe_sha256', 'source_sha256')),
+            'Invalid LLVM pin')
+    check_tag(info['tag'], info['version'])
+    return info
+
+
+def compatible(root, info):
+    return (f'{platform.system()}-{platform.machine()}' == HOST
+            and all(info[k] == value for k, value in recipe(root).items()))
+
+
+def select(root, cache, mode, offline=False):
+    """Resolve once per build. A bad pin or corrupted download never silently downgrades."""
+    if mode == 'source':
+        print('LLVM: building from source by request')
+        return None
+    info = pin(root) if (root/'configs'/MANIFEST).is_file() else None
+    if info is None or not compatible(root, info):
+        require(mode == 'auto', 'No pinned LLVM matching this host and recipe')
+        print('LLVM: no matching pin, building from source')
+        return None
+    archive = cache/info['sha256']/info['asset']
+    if not archive.exists():
+        if offline:
+            require(mode == 'auto', 'Pinned LLVM missing from offline cache')
+            print('LLVM: offline archive missing, building from source')
+            return None
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://github.com/{info['repository']}/releases/download/{info['tag']}/{info['asset']}"
+        with tempfile.TemporaryDirectory(dir=archive.parent) as tmp:
+            partial = Path(tmp)/'download'
+            subprocess.run(['curl', '--disable', '--fail', '--location', '--proto', '=https',
+                            '--max-time', '240', '--retry', '2', '--silent', '--show-error',
+                            '--max-filesize', str(info['size']), '-o', partial, url], check=True)
+            verify_archive(partial, info)
+            partial.rename(archive)
+    verify_archive(archive, info)
+    print(f"LLVM: {info['repository']}@{info['tag']} {info['commit']} SHA-256 {info['sha256']}")
+    return archive, info
+
+
+def install(root, selected):
+    dest = root/'llvm-bpf'
+    require(not dest.exists() and not dest.is_symlink(), 'Use a fresh source checkout for LLVM')
+    if selected is not None:
+        archive, info = selected
+        unpack(archive, dest, info)
+
+
+def audit(root, output):
+    config = set((root/'.config').read_text().splitlines())
+    directory = root/'llvm-bpf'
+    prebuilt = directory.exists() or directory.is_symlink()
+    expected = 'PREBUILT' if prebuilt else 'BUILD'
+    modes = {line for line in config if line.startswith('CONFIG_USE_LLVM_') and line.endswith('=y')}
+    require(modes == {f'CONFIG_USE_LLVM_{expected}=y'} and 'CONFIG_NEED_BPF_TOOLCHAIN=y' in config,
+            'Unexpected BPF toolchain selection')
+    if prebuilt:
+        info = pin(root)
+        require(compatible(root, info) and not directory.is_symlink()
+                and tree_hash(directory) == info['tree_sha256'], 'Unverified LLVM toolchain')
+        probe(directory, info['version'])
+    else:
+        info = recipe(root)
+        info.pop('asset')
+        info['host'] = f'{platform.system()}-{platform.machine()}'
+    data = dict(passed=True, mode='prebuilt' if prebuilt else 'source', toolchain=info)
+    output.write_text(json.dumps(data, indent=2) + '\n')
+    print('LLVM:', json.dumps(data))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('check-tag')
     sub.add_parser('package').add_argument('output', type=Path)
+    p = sub.add_parser('install')
+    p.add_argument('source', type=Path)
+    p.add_argument('--cache', type=Path, required=True)
+    p.add_argument('--mode', choices=('auto', 'source', 'prebuilt'), default='auto')
+    sub.add_parser('audit').add_argument('output', type=Path)
     args = parser.parse_args()
     if args.action == 'check-tag':
         check_tag(os.environ['GITHUB_REF_NAME'], recipe(ROOT)['version'])
     elif args.action == 'package':
         package(args.output)
+    elif args.action == 'install':
+        install(args.source, select(args.source, args.cache, args.mode))
+    elif args.action == 'audit':
+        audit(ROOT, args.output)
 
 
 if __name__ == '__main__':

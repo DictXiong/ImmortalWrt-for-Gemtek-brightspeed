@@ -15,6 +15,11 @@ on:
         default: legacy
         type: choice
         options: [legacy, ubi]
+      llvm:
+        description: BPF toolchain (auto uses the matching pinned release)
+        type: choice
+        default: auto
+        options: [auto, source, prebuilt]
       release_tag:
         description: YYYYMMDD 发布标签，留空仅生成候选产物
         required: false
@@ -135,6 +140,12 @@ jobs:
           assert source['role'] == os.environ['ROLE']
           assert source['layout'] == os.environ['LAYOUT']
           PY
+      - name: Select the pinned BPF toolchain before defconfig
+        env:
+          LLVM_MODE: ${{ inputs.llvm || 'auto' }}
+        run: |
+          python3 scripts/dicttech/llvm_bpf.py install "$RUNNER_TEMP/xr-release-$ROLE/source" \
+            --mode "$LLVM_MODE" --cache "$RUNNER_TEMP/llvm"
       - name: Build and audit matched firmware and APKs
         run: |
           set -o pipefail

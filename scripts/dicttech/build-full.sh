@@ -100,6 +100,7 @@ version="$release_version-$revision"
 [[ -z $(git status --porcelain) ]] || version+="-dirty"
 printf 'CONFIG_VERSION_NUMBER="%s"\nCONFIG_VERSION_CODE="%s"\n' "$version" "$revision" >>.config
 make defconfig RECURSIVE_DEP_IS_ERROR=1
+python3 scripts/dicttech/llvm_bpf.py audit bin/dicttech-llvm.json
 python3 scripts/xr1710g/test-squeezelite-metadata.py --feed-revision "$(git -C feeds/packages rev-parse HEAD)"
 python3 scripts/dicttech/test-cli-feed-metadata.py
 python3 scripts/dicttech/check-build.py --device "$device" --layout "$layout" --output "bin/dicttech-$layout-build.json"
@@ -112,6 +113,7 @@ python3 scripts/dicttech/check-build.py --device "$device" --layout "$layout" --
 prefix="immortalwrt-for-$device-$version-airoha-an7581-$profile"
 image="bin/targets/airoha/an7581/$prefix-squashfs-sysupgrade.itb"
 [[ -f $image ]] || { echo 'Expected current-build image is missing' >&2; exit 1; }
+cp bin/dicttech-llvm.json "${image%.itb}.llvm.audit.json"
 # Cross-check the actual kernel and package selections for this board.
 bash scripts/check-gemtek-profile-isolation.sh --config .config \
  --kernel-config build_dir/target-*/linux-airoha_an7581/linux-*/.config \

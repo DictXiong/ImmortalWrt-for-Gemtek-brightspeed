@@ -287,11 +287,12 @@ def comparable_manifest(device, manifest):
     return packages
 
 
-def assemble(inputs, output, revision, expected_upstream=None, expected_tree=None, *, layouts):
+def assemble(inputs, output, revision, expected_upstream=None, expected_tree=None, *, layouts, llvm_pin=None):
     """Validate both roles per device and the source and feeds across the release."""
     need(not output.exists(), 'Use a new pair output directory')
     need(layouts and all(valid_layout(*item) for item in layouts.items()), 'Invalid release layouts')
     reports, manifests, configs, feed_receipts = {}, {}, {}, {}
+    llvm_audits = []
     reports_paths = [path for device in DEVICES for pattern in
                      (f'{device}-full-*.json', f'immortalwrt-{device}-*.json')
                      for path in inputs.rglob(pattern)]
@@ -353,6 +354,16 @@ def assemble(inputs, output, revision, expected_upstream=None, expected_tree=Non
             audits = [json.load(archive.extractfile(m)) for m in members if m.name.endswith('.rootfs.audit.json')]
             need(len(audits) == 1 and audits[0].get('passed') is True and
                  audits[0].get('clean_image', {}).get('network_role') == d['role'], 'Rootfs role audit absent or mismatched')
+            llvm = [json.load(archive.extractfile(m)) for m in members if m.name.endswith('.llvm.audit.json')]
+            if llvm or llvm_pin is not None:
+                need(len(llvm) == 1 and llvm[0].get('passed') is True and
+                     llvm[0].get('mode') in ('prebuilt', 'source') and
+                     isinstance(llvm[0].get('toolchain'), dict) and llvm[0]['toolchain'],
+                     'Invalid LLVM audit')
+                if llvm_pin is not None and llvm[0]['mode'] == 'prebuilt':
+                    need(llvm[0]['toolchain'] == json.loads(llvm_pin.read_text()),
+                         'Prebuilt LLVM differs from release pin')
+            llvm_audits.append(llvm)
             image_audit = 'audit/' + image_name.removesuffix('.itb') + '.audit.json'
             need(image_audit in archive.getnames(), 'Image device audit absent')
             audited_image = json.load(archive.extractfile(image_audit))
@@ -373,6 +384,8 @@ def assemble(inputs, output, revision, expected_upstream=None, expected_tree=Non
         reports[key] = (path, bundle, d)
     need(set(reports) == {(device, role) for device in layouts for role in ROLES},
          'Both Full roles must succeed for every release device')
+    # Older schema 6 archives predate this audit. Never mix LLVM sources in one pair.
+    need(all(item == llvm_audits[0] for item in llvm_audits), 'Variants have different LLVM inputs')
     first = next(iter(reports.values()))[2]
     for _,_,d in reports.values():
         need(all(d[k] == first[k] for k in ['build_version','upstream_base','source_tree',
@@ -435,8 +448,10 @@ def main():
     elif args.action == 'prepare': print(json.dumps(prepare(ROOT,args.directory,args.role,args.layout,device=args.device),indent=2))
     elif args.action == 'assemble':
         p=plan(ROOT)
+        llvm_pin = ROOT/'configs/llvm-bpf.json'
         assemble(args.inputs,args.output,p['release_commit'],p['upstream_base'],git(ROOT,'rev-parse',p['release_commit']+'^{tree}'),
-                 layouts={'xr1710g': args.xr1710g_layout, 'w1701k': 'ubi'})
+                 layouts={'xr1710g': args.xr1710g_layout, 'w1701k': 'ubi'},
+                 llvm_pin=llvm_pin if llvm_pin.is_file() else None)
     elif args.action == 'notes': generate_notes(args.pair,args.output)
     else: build(args.directory.resolve(),args.jobs,args.prepare_only,args.reuse_feeds)
 
