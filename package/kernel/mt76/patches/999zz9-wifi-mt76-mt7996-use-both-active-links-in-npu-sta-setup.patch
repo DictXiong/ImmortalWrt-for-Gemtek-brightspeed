@@ -1,0 +1,86 @@
+Subject: wifi: mt76: mt7996: use both active links in NPU STA setup
+
+MT7996 can create a non-AP MLD peer while only its association link
+is active. Both WCIDs in PEER_MLD_INFO then name that link. On the
+Airoha NPU receive path a subsequent STA_REC_MLD with two live links
+and that same second WCID causes very low downlink throughput when
+the association is anchored on 5 GHz. Using the other active link
+in the second field for the whole two-link state restores throughput.
+
+Select the link relative to the retained firmware primary so that
+a transient change of the software default does not move the pair.
+Require two assigned channels and exclude
+station groups with another retained link. Keep the PEER_MLD group
+identity and TXD, key and power-save accounting intact.
+
+Fixes: 3f847d2559ee ("wifi: mt76: mt7996: keep the TXD of an MLD peer in its PEER_MLD_INFO pair")
+---
+--- a/mt7996/mcu.c
++++ b/mt7996/mcu.c
+@@ -5321,6 +5321,57 @@
+ 	return links;
+ }
+ 
++static u8
++mt7996_mcu_sta_mld_secondary(struct mt7996_dev *dev,
++			    struct ieee80211_vif *vif,
++			    struct ieee80211_sta *sta, unsigned long links)
++{
++	struct mt7996_sta *msta = (struct mt7996_sta *)sta->drv_priv;
++	u8 primary = msta->fw_mld_link_id;
++	u8 secondary = msta->fw_sec_link_id;
++	struct mt7996_sta_link *msta_link;
++	unsigned int link_id;
++
++	if (vif->type != NL80211_IFTYPE_STATION || !sta->mlo ||
++	    !mt7996_npu_sta_active(dev) ||
++	    primary >= IEEE80211_MLD_MAX_NUM_LINKS || primary != secondary ||
++	    msta->peer_mld_links != BIT(primary) || !(links & BIT(primary)) ||
++	    hweight16(links) != 2 || links != sta->valid_links ||
++	    links != vif->valid_links || links != vif->active_links ||
++	    links != ieee80211_vif_usable_links(vif) ||
++	    msta->tx_released_links)
++		return secondary;
++
++	msta_link = mt7996_sta_link_protected(dev, msta, primary);
++	if (!msta_link || !msta_link->wcid.link_valid ||
++	    msta_link->wcid.idx != msta->fw_mld_idx)
++		return secondary;
++
++	for (link_id = 0; link_id < IEEE80211_MLD_MAX_NUM_LINKS; link_id++) {
++		struct mt7996_vif_link *link;
++
++		if (!(links & BIT(link_id))) {
++			/* A removed link keeps its WCID. Skip changed link sets. */
++			if (mt7996_sta_link_protected(dev, msta, link_id))
++				return secondary;
++			continue;
++		}
++
++		/* The active mask can still include a released channel while
++		 * mac80211 is switching between disjoint single-link masks.
++		 */
++		link = mt7996_vif_link(dev, vif, link_id);
++		if (!link || !mt7996_vif_link_phy(link))
++			return secondary;
++	}
++
++	/* The STA initially created PEER_MLD on one link. Use the other
++	 * active link in STA_REC_MLD while keeping the original PEER_MLD
++	 * and TXD pair, even if the driver has switched its default link.
++	 */
++	return __ffs(links & ~BIT(primary));
++}
++
+ static void
+ mt7996_mcu_sta_mld_setup_tlv(struct mt7996_dev *dev, struct sk_buff *skb,
+ 			     struct ieee80211_vif *vif,
+@@ -5354,7 +5405,7 @@
+ 	mld_setup->primary_id = mld_setup->setup_wcid;
+ 
+ 	if (msta->peer_mld_links)
+-		seclink_id = msta->fw_sec_link_id;
++		seclink_id = mt7996_mcu_sta_mld_secondary(dev, vif, sta, links);
+ 	else if (!(links & BIT(seclink_id)))
+ 		seclink_id = msta->deflink_id;
+ 	msta_link = mt7996_sta_link_protected(dev, msta, seclink_id);
