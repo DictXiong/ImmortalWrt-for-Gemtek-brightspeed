@@ -265,6 +265,7 @@ def maofan_map(source_root):
                 mapping[relative] = source
     require({'etc/init.d/maofan-collector', 'etc/config/maofan', 'usr/libexec/rpcd/maofan',
              'etc/uci-defaults/30-luci-theme-maofan', 'usr/share/maofan/snapshot.uc',
+             'usr/share/maofan/connection-counts.uc',
              'usr/share/luci/menu.d/zzz-luci-app-maofan.json', 'usr/share/rpcd/acl.d/luci-app-maofan.json',
              'usr/share/ucode/luci/template/themes/maofan/header.ut',
              'usr/share/ucode/luci/template/themes/maofan/sysauth.ut',

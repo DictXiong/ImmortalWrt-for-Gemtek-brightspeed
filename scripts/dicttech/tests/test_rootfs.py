@@ -60,7 +60,8 @@ class RootfsChecks(unittest.TestCase):
                                 'htdocs/luci-static/resources/maofan/dashboard.js',
                                 'htdocs/luci-static/resources/view/maofan/overview.js'],
             'maofan-data': ['root/etc/init.d/maofan-collector', 'root/etc/config/maofan',
-                            'root/usr/libexec/rpcd/maofan', 'root/usr/share/maofan/snapshot.uc'],
+                            'root/usr/libexec/rpcd/maofan', 'root/usr/share/maofan/snapshot.uc',
+                            'root/usr/share/maofan/connection-counts.uc'],
         }.items():
             for filename in files:
                 source = packages / package / filename
