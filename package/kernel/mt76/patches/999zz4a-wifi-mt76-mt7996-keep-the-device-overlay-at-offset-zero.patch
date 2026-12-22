@@ -1,0 +1,40 @@
+From: Dict Xiong <me@dxng.cn>
+Subject: wifi: mt76: mt7996: keep the device overlay at offset zero
+
+mt76_alloc_device() places struct mt76_dev at the start of hw->priv.
+Putting thermal_adc_debug before the mt76/mphy union makes container_of()
+point before that storage. Thermal ADC queries can corrupt mac80211
+state, and debugfs callbacks that read drvdata directly as an mt7996_dev
+can access the wrong fields.
+
+Move the debug storage to the end of the structure. Assert that both
+aliases still start at offset zero.
+
+Fixes: ac5dea0ba01f ("airoha: integrate XR1710G updates and sync mt76 to d51a5f8f")
+---
+diff --git a/mt7996/mt7996.h b/mt7996/mt7996.h
+index 5c6c73d..5dc4a44 100644
+--- a/mt7996/mt7996.h
++++ b/mt7996/mt7996.h
+@@ -740,7 +740,6 @@ struct mt7996_thermal_adc_debug {
+ };
+ 
+ struct mt7996_dev {
+-	struct mt7996_thermal_adc_debug thermal_adc_debug;
+ 	union { /* must be first */
+ 		struct mt76_dev mt76;
+ 		struct mt76_phy mphy;
+@@ -905,8 +904,13 @@ struct mt7996_dev {
+ 		bool ready;
+ 		bool active;
+ 	} agg_pdr[__MT_MAX_BAND];
++
++	struct mt7996_thermal_adc_debug thermal_adc_debug;
+ };
+ 
++static_assert(offsetof(struct mt7996_dev, mt76) == 0);
++static_assert(offsetof(struct mt7996_dev, mphy) == 0);
++
+ #define MT7996_MAX_PPDU_US_MIN		200
+ #define MT7996_MAX_PPDU_US_MAX		5480
+ 
