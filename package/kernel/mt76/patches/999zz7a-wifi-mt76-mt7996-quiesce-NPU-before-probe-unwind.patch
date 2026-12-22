@@ -1,0 +1,72 @@
+From: Dict Xiong <me@dxng.cn>
+Subject: wifi: mt76: mt7996: quiesce NPU before probe unwind
+
+Stop the Airoha NPU on late probe failure before freeing generic DMA
+resources. Deinitialize NPU-owned RX queues before generic NAPI teardown.
+Clear their NAPI device pointer after deletion because the kernel keeps it
+set, so generic teardown cannot disable an already disabled NAPI instance.
+
+diff --git a/mt7996/dma.c b/mt7996/dma.c
+index 1abc6ff..ce1f067 100644
+--- a/mt7996/dma.c
++++ b/mt7996/dma.c
+@@ -1094,6 +1094,9 @@ void mt7996_dma_rx_napi_disable(struct mt7996_dev *dev)
+ {
+ 	int i;
+ 
++	/* Dedicated NPU IRQs and NAPI must stop before generic DMA cleanup. */
++	mt76_npu_rx_queues_deinit(&dev->mt76);
++
+ 	for (i = 0; i < ARRAY_SIZE(dev->mt76.napi); i++) {
+ 		if (dev->mt76.napi[i].dev)
+ 			napi_disable(&dev->mt76.napi[i]);
+diff --git a/mt7996/init.c b/mt7996/init.c
+index b25d6cc..63dc474 100644
+--- a/mt7996/init.c
++++ b/mt7996/init.c
+@@ -2075,7 +2075,7 @@ int mt7996_register_device(struct mt7996_dev *dev)
+ 
+ 	ret = mt7996_npu_hw_init(dev);
+ 	if (ret)
+-		goto stop_hw;
++		goto stop_npu;
+ 
+ 	mt7996_dma_rro_start(dev);
+ 
+@@ -2089,12 +2089,12 @@ int mt7996_register_device(struct mt7996_dev *dev)
+ 		ret = mt7996_mcu_set_dup_wtbl(dev);
+ 	mutex_unlock(&dev->mt76.mutex);
+ 	if (ret)
+-		goto stop_hw;
++		goto stop_npu;
+ 
+ 	ret = mt76_register_device(&dev->mt76, true, mt76_rates,
+ 				   ARRAY_SIZE(mt76_rates));
+ 	if (ret)
+-		goto stop_hw;
++		goto stop_npu;
+ 
+ 	mt7996_init_led_mux(dev);
+ 
+@@ -2120,6 +2120,9 @@ unregister:
+ 	mt7996_for_each_phy(dev, phy)
+ 		mt7996_unregister_thermal(phy);
+ 	mt76_unregister_device(&dev->mt76);
++stop_npu:
++	if (mt7996_npu_hw_stop(dev))
++		dev_warn(dev->mt76.dev, "Failed to stop NPU after registration error\n");
+ stop_hw:
+ 	mt7996_stop_hardware(dev);
+ 
+diff --git a/npu.c b/npu.c
+index 36550f2..c512df5 100644
+--- a/npu.c
++++ b/npu.c
+@@ -600,6 +600,7 @@ void mt76_npu_rx_queues_deinit(struct mt76_dev *dev)
+ 		napi_disable(&dev->napi[i]);
+ 		airoha_npu_wlan_disable_irq(npu, index);
+ 		netif_napi_del(&dev->napi[i]);
++		WRITE_ONCE(dev->napi[i].dev, NULL);
+ 		mt76_npu_queue_cleanup(dev, q);
+ 		page_pool_destroy(q->page_pool);
+ 		q->page_pool = NULL;
