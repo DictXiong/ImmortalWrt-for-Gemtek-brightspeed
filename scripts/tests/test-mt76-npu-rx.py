@@ -6,6 +6,7 @@ Run package/kernel/mt76/prepare first. Requires a host C compiler.
 This checks software queue/page ownership, not DMA ordering on real hardware.
 """
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -246,14 +247,117 @@ int main(void)
 '''
 
 
+PROBE_STUBS = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#define MT_RXQ_NPU0 0
+#define MT_RXQ_NPU1 1
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define READ_ONCE(x) (x)
+#define WRITE_ONCE(x, v) ((x) = (v))
+#define lockdep_is_held(m) (*(m))
+#define rcu_dereference_protected(p, c) (assert(c), (p))
+#define dev_warn(dev, msg) ((void)(dev))
+struct napi_struct { void *dev; bool disabled; };
+struct mt76_queue { bool npu_irq_registered; void *page_pool; int ndesc; };
+struct airoha_npu { int irqs[2]; };
+struct mt76_dev {
+    int mutex;
+    struct { struct airoha_npu *npu; } mmio;
+    struct mt76_queue q_rx[2];
+    struct napi_struct napi[3];
+    void *dev;
+};
+struct mt7996_dev { struct mt76_dev mt76; };
+static int failure, step, stopped, released, destroyed;
+static void mutex_lock(int *m) { assert(!(*m)++); }
+static void mutex_unlock(int *m) { assert((*m)-- == 1); }
+static int action(struct mt7996_dev *d) { assert(d->mt76.mutex); return ++step == failure ? -5 : 0; }
+#define mt7996_mcu_set_eeprom action
+#define mt7996_txbf_init action
+#define mt7996_mcu_set_dup_wtbl action
+static void mt7996_mac_init(struct mt7996_dev *d) { assert(d->mt76.mutex && step == 1); }
+static int mt7996_npu_hw_stop(struct mt7996_dev *d) { assert(!d->mt76.mutex); stopped++; return 0; }
+static void airoha_npu_wlan_disable_irq(struct airoha_npu *npu, int i) { assert(npu && i == 0); }
+static void devm_free_irq(void *dev, int irq, struct mt76_queue *q)
+{ assert(dev && irq == 1 && !q->npu_irq_registered); released++; }
+static void napi_disable(struct napi_struct *napi) { assert(napi->dev && !napi->disabled); napi->disabled = true; }
+static void netif_napi_del(struct napi_struct *napi) { assert(napi->disabled); /* Linux leaves dev set. */ }
+static void mt76_npu_queue_cleanup(struct mt76_dev *d, struct mt76_queue *q)
+{ assert(d->mutex && q->ndesc == 4); }
+static void page_pool_destroy(void *pool) { assert(pool); destroyed++; }
+'''
+
+PROBE_CASES = r'''
+int main(void)
+{
+    for (failure = 0; failure <= 3; failure++) {
+        struct airoha_npu npu = { .irqs = {1, 2} };
+        struct mt7996_dev d = { .mt76 = { .mmio.npu = &npu, .dev = &npu } };
+        struct mt76_dev *m = &d.mt76;
+        m->q_rx[0] = (struct mt76_queue){ true, &npu, 4 };
+        m->napi[0].dev = &npu;
+        m->napi[2].dev = &npu;
+        step = stopped = released = destroyed = 0;
+        assert(probe(&d) == (failure ? -5 : 0));
+        assert(step == (failure ? failure : 3));
+        assert(stopped == !!failure && released == !!failure && destroyed == !!failure);
+        if (failure) {
+            assert(!m->napi[0].dev && m->napi[2].disabled);
+            mt76_npu_rx_queues_deinit(m);
+            assert(released == 1 && destroyed == 1);
+        }
+    }
+    puts("MT7996 probe: init failure ordering and NPU RX cleanup passed");
+}
+'''
+
+
+def test_probe_unwind(root, work):
+    for path in (root / 'mt7996').iterdir():
+        if path.suffix in ('.c', '.h'):
+            assert not re.search(r'\b(?:init_work|mt7996_init_work)\b', path.read_text()), (
+                f'{path}: synchronous initialization must not refer to removed init_work'
+            )
+    source = (root / 'mt7996/init.c').read_text().split('int mt7996_register_device(', 1)[1]
+    begin = source.index('	mutex_lock(&dev->mt76.mutex);')
+    init = source[begin:source.index('\n	ret = mt76_register_device', begin)]
+    unwind = source[source.index('\nstop_npu:'):source.index('\nvoid mt7996_unregister_device')]
+    npu = (root / 'npu.c').read_text()
+    cleanup = npu[npu.index('void mt76_npu_rx_queues_deinit('):npu.index('EXPORT_SYMBOL_GPL(mt76_npu_rx_queues_deinit)')]
+    dma = (root / 'mt7996/dma.c').read_text()
+    disable = dma[dma.index('void mt7996_dma_rx_napi_disable('):dma.index('void mt7996_dma_cleanup(')]
+    glue = '''
+static void mt7996_stop_hardware(struct mt7996_dev *d)
+{
+    assert(stopped == 1);
+    mt7996_dma_rx_napi_disable(d);
+    assert(released == 1 && destroyed == 1);
+}
+static int probe(struct mt7996_dev *dev)
+{
+    int ret;
+'''
+    harness = work / 'probe.c'
+    harness.write_text(PROBE_STUBS + cleanup + disable + glue + init + '\n\treturn 0;\n' + unwind + PROBE_CASES)
+    binary = work / 'probe'
+    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-sign-compare', '-Wno-unused-label',
+                    str(harness), '-o', str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
-    source = (pathlib.Path(sys.argv[1]) / 'npu.c').read_text()
+    root = pathlib.Path(sys.argv[1])
+    source = (root / 'npu.c').read_text()
     start = source.index('void mt76_npu_queue_cleanup(')
     end = source.index('\nvoid mt76_npu_rx_info(', start)
     with tempfile.TemporaryDirectory(prefix='mt76-npu-rx-') as directory:
         work = pathlib.Path(directory)
+        test_probe_unwind(root, work)
         harness = work / 'rx.c'
         harness.write_text(STUBS + source[start:end] + CASES)
         for fragments in (2, 17):
