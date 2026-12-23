@@ -558,7 +558,7 @@ function connection(data, unverified) {
 		unverified ? E('strong', { 'class': 'wisp-warning' }, [verificationOff]) : null,
 		info.length ? note(info.join(' · ')) : null,
 		data.message ? note(data.message === 'not_found' ? _('No matching network found.') : problem(data.message)) : null,
-		data.portal || state === 'portal' ? E('div', { 'class': 'wisp-portal' }, [
+		data.portal || state === 'portal' || state === 'limited' ? E('div', { 'class': 'wisp-portal' }, [
 			E('a', {
 				href: 'http://detectportal.firefox.com/success.txt',
 				target: '_blank', rel: 'noopener noreferrer'

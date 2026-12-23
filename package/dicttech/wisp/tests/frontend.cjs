@@ -159,6 +159,13 @@ async function desktop(browser) {
 	assert.equal(await page.getByRole('link').getAttribute('href'), 'http://detectportal.firefox.com/success.txt');
 	assert.equal(await page.getByRole('link').getAttribute('rel'), 'noopener noreferrer');
 	assert.match(await page.locator('#wisp').textContent(), /-56 dBm/);
+	for (const status of ['limited', 'online', 'portal']) {
+		await page.evaluate(async value => {
+			Object.assign(state, { state: value, portal: value === 'portal' });
+			await refreshWisp();
+		}, status);
+		assert.equal(await page.getByRole('link').count(), status === 'online' ? 0 : 1);
+	}
 
 	// A poll started before a change must not roll back the new mode.
 	await page.evaluate(() => { window.defer = true; window.stale = refreshWisp(); });
