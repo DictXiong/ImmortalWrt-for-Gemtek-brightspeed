@@ -1,0 +1,27 @@
+From: DictTech
+Subject: [PATCH] Retry address queries without an empty EDNS advertisement
+
+Some captive networks silently discard EDNS before sign-in. Use the
+existing timed retry so the first query, the saved request and the
+client's UDP limit are unchanged. Retain options and DNSSEC requests.
+
+--- a/src/forward.c
++++ b/src/forward.c
+@@ -521,2 +521,17 @@
+   plen = add_pseudoheader(header, plen, daemon->edns_pktsz, 0, NULL, 0, 0, 0);
++
++  if (fast_retry && !is_dnssec && !option_bool(OPT_DNSSEC_VALID) &&
++      (gotname == F_IPV4 || gotname == F_IPV6) && plen <= PACKETSZ &&
++      !(forward->flags & (FREC_DO_QUESTION | FREC_CHECKING_DISABLED)) &&
++      ntohs(header->arcount) == 1)
++    {
++      size_t len;
++      unsigned char *opt = find_pseudoheader(header, plen, &len, NULL, NULL, NULL);
++
++      /* Root name, type and UDP size followed by zero extended RCODE,
++         version, flags and option length. No trailing data or signatures. */
++      if (opt && len == 11 && opt + len == (unsigned char *)header + plen &&
++          memcmp(opt + 5, "\0\0\0\0\0\0", 6) == 0)
++        rrfilter(header, &plen, RRFILTER_EDNS0);
++    }
+ 

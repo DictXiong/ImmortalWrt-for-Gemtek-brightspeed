@@ -305,7 +305,9 @@ function step() {
 		return;
 	}
 	let carrier = trim(fs.readfile('/sys/class/net/wisp0/carrier') ?? '') == '1';
-	let ready = carrier && wireless.device && wireless.verdict;
+	// A captive network can block both DNS and HTTP until sign-in.
+	// Only association and the lease determine whether to keep the STA.
+	let ready = carrier && wireless.device;
 	let drops = int(fs.readfile('/sys/class/net/wisp0/carrier_down_count') ?? '0');
 	let auth_error = active.n.eap && !carrier && !active.connected ? link.authentication_error(bus) : null;
 	let failure = auth_error || policy.progress(active, now(), carrier, drops, ready);
@@ -316,15 +318,6 @@ function step() {
 	}
 	if (!ready) {
 		show('connecting', wired.device ? 'wired' : 'none');
-		return;
-	}
-	if (wireless.verdict == 'offline') {
-		if (wireless.bad >= 3) {
-			forget('no_internet');
-			fallback();
-			return;
-		}
-		show('limited', 'wireless', 'no_internet');
 		return;
 	}
 	if (!active.connected || (forced && !active.suppressed)) {
@@ -344,7 +337,10 @@ function step() {
 	active.suppressed = forced;
 	if (wireless.verdict == 'online')
 		reconnect_vpn();
-	show(wireless.verdict, 'wireless');
+	if (wireless.verdict == 'offline')
+		show('limited', 'wireless', 'no_internet');
+	else
+		show(wireless.verdict || 'connecting', 'wireless');
 }
 
 function tick() {

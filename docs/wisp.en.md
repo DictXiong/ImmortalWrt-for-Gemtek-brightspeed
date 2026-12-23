@@ -18,11 +18,16 @@ uplink manager or show its page.
 3. Check the security type, enter the password and choose **Save and connect**.
    Use **Save** alone to keep an entry for later. Open networks default to
    manual selection. Only enable automatic connections for trusted networks.
-4. If sign-in is required, choose **Open the sign-in page** and complete the
-   hotel's login in your browser. The router checks connectivity without
-   submitting forms or accepting terms. Once online, check a site you use.
+4. If you see **Sign-in required** or **Limited connectivity**, choose
+   **Open the sign-in page** and sign in through your browser. If your phone
+   opens a blank sign-in window, close it, stay connected to Wi-Fi and open
+   the [connectivity check](http://detectportal.firefox.com/success.txt) in your browser.
 5. On departure, **Forget** the local entry or **Resume automatic selection**.
    Manual preferences and pause survive reboots.
+
+While Wi-Fi stays associated and has an address, failed Internet checks alone
+do not disconnect it. The router keeps checking connectivity without
+submitting forms or accepting terms. Once online, check a site you use.
 
 LuCI runs locally. Neither network selection nor editing requires a controller,
 Nix or `openwrt-rebuild`. Images contain no upstream credentials.
