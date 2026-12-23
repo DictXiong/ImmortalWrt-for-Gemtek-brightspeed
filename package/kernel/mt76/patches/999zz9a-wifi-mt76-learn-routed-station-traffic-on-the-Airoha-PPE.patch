@@ -1,0 +1,49 @@
+Subject: wifi: mt76: restore Airoha PPE RX learning for routed stations
+
+The AP RX changes in 99998 defer PPE learning until mac80211 delivers
+the original skb. This protects AP VLAN selection and intra-BSS
+forwarding as in YYH2913/openwrt a491c8af665c. The AP-only interface
+check also suppresses ordinary station traffic. On a W1701K with a
+routed STA uplink, the reverse flow stays unbound even when conntrack
+reports hardware offload for the outgoing direction.
+
+Keep the post-delivery check and the AP and AP VLAN paths. Admit only
+host-directed IPv4 and IPv6 frames on a non-bridged three-address
+station. The Airoha PPE treats that destination as local and requires
+a matching routed flow instead of falling back to bridge learning.
+
+Fixes: ac5dea0ba01f ("airoha: integrate XR1710G updates and sync mt76 to d51a5f8f")
+---
+--- a/npu.c
++++ b/npu.c
+@@ -178,10 +178,26 @@ void mt76_npu_check_ppe(struct mt76_dev *dev, struct sk_buff *skb, u16 hash)
+ 	struct airoha_ppe_dev *ppe_dev;
+ 	struct wireless_dev *wdev = skb->dev ? skb->dev->ieee80211_ptr : NULL;
+ 
+-	if (!wdev || !skb_mac_header_was_set(skb) ||
+-	    (wdev->iftype != NL80211_IFTYPE_AP &&
+-	     wdev->iftype != NL80211_IFTYPE_AP_VLAN))
+-		return;
++	if (!wdev || !skb_mac_header_was_set(skb))
++		return;
++
++	switch (wdev->iftype) {
++	case NL80211_IFTYPE_AP:
++	case NL80211_IFTYPE_AP_VLAN:
++		break;
++	case NL80211_IFTYPE_STATION:
++		/* mac80211 already ran eth_type_trans() on the receiving
++		 * netdev. Only learn IP unicast for that STA, including MLDs.
++		 */
++		if (skb->pkt_type != PACKET_HOST || READ_ONCE(wdev->use_4addr) ||
++		    netif_is_any_bridge_port(skb->dev) ||
++		    (skb->protocol != htons(ETH_P_IP) &&
++		     skb->protocol != htons(ETH_P_IPV6)))
++			return;
++		break;
++	default:
++		return;
++	}
+ 
+ 	rcu_read_lock();
+ 	ppe_dev = rcu_dereference(dev->mmio.ppe_dev);

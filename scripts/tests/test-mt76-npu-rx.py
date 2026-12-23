@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the NPU RX assembly and cleanup functions with host ownership stubs.
+"""Exercise NPU RX assembly, cleanup and PPE admission with host stubs.
 
 Usage: python3 scripts/tests/test-mt76-npu-rx.py /path/to/patched/mt76
 Run package/kernel/mt76/prepare first. Requires a host C compiler.
@@ -13,13 +13,18 @@ import tempfile
 
 
 STUBS = r'''
+#include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
+#include <linux/if_ether.h>
+#include <linux/if_packet.h>
+#include <linux/nl80211.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+typedef uint16_t u16;
 typedef uint32_t u32;
 #define SLOTS 32
 #define NPU_RX_DMA_DESC_DONE_MASK (1U << 31)
@@ -33,7 +38,17 @@ typedef uint32_t u32;
 
 struct page { char data[2048]; unsigned int returned; };
 struct skb_shared_info { int nr_frags; struct page *frags[MAX_SKB_FRAGS]; };
-struct sk_buff { struct page *head; unsigned int len; struct skb_shared_info sh; };
+struct wireless_dev { enum nl80211_iftype iftype; bool use_4addr; };
+struct net_device { struct wireless_dev *ieee80211_ptr; bool bridged; };
+struct sk_buff {
+    struct page *head;
+    unsigned int len;
+    struct skb_shared_info sh;
+    struct net_device *dev;
+    bool mac_set;
+    int pkt_type;
+    u16 protocol;
+};
 struct airoha_npu_rx_dma_desc { u32 ctrl, info; };
 struct mt76_queue_entry { char *buf; uintptr_t dma_addr[1]; int dma_len[1]; };
 struct mt76_queue {
@@ -53,7 +68,23 @@ struct mt76_dev {
     struct napi_struct napi[1];
     struct mt76_queue q_rx[1];
     const struct mt76_driver *drv;
+    struct { struct airoha_ppe_dev *ppe_dev; } mmio;
+    bool active;
 };
+struct airoha_ppe_dev { unsigned int hits; };
+static int rcu;
+#define rcu_read_lock() assert(!rcu++)
+#define rcu_read_unlock() assert(--rcu == 0)
+#define rcu_dereference(p) (p)
+#define skb_mac_header_was_set(skb) ((skb)->mac_set)
+#define netif_is_any_bridge_port(dev) ((dev)->bridged)
+#define mt76_npu_device_active(dev) ((dev)->active)
+static void airoha_ppe_dev_check_skb(struct airoha_ppe_dev *ppe, struct sk_buff *skb,
+                                      u16 hash, bool rx_wlan)
+{
+    assert(rcu && skb->dev && skb->mac_set && hash == 42 && rx_wlan);
+    ppe->hits++;
+}
 #define spin_lock_bh(p) assert(!(*(p))++)
 #define spin_unlock_bh(p) assert((*(p))-- == 1)
 #define mt76_priv(p) (p)
@@ -124,6 +155,53 @@ static void skb_add_rx_frag(struct sk_buff *skb, int n, struct page *page,
 '''
 
 CASES = r'''
+static void test_ppe(void)
+{
+    struct airoha_ppe_dev ppe = {};
+    struct mt76_dev mt = { .mmio.ppe_dev = &ppe, .active = true };
+    struct wireless_dev wdev = { .iftype = NL80211_IFTYPE_STATION };
+    struct net_device dev = { .ieee80211_ptr = &wdev };
+    struct sk_buff skb = { .dev = &dev, .mac_set = true, .pkt_type = PACKET_HOST };
+
+    /* Exercise the actual post-mac80211 callback, including byte order. */
+#define CHECK(expected) do { \
+    ppe.hits = 0; \
+    mt76_npu_check_ppe(&mt, &skb, 42); \
+    assert(!rcu && ppe.hits == (expected)); \
+} while (0)
+    skb.protocol = htons(ETH_P_IP); CHECK(1);
+    skb.protocol = htons(ETH_P_IPV6); CHECK(1);
+    skb.protocol = htons(ETH_P_PAE); CHECK(0);
+    skb.protocol = htons(ETH_P_8021Q); CHECK(0);
+    skb.protocol = htons(ETH_P_IP);
+    skb.pkt_type = PACKET_OTHERHOST; CHECK(0);
+    skb.pkt_type = PACKET_MULTICAST; CHECK(0);
+    skb.pkt_type = PACKET_BROADCAST; CHECK(0);
+    skb.pkt_type = PACKET_HOST;
+    wdev.use_4addr = true; CHECK(0);
+    wdev.use_4addr = false;
+    dev.bridged = true; CHECK(0);
+    dev.bridged = false;
+    wdev.iftype = NL80211_IFTYPE_P2P_CLIENT; CHECK(0);
+    wdev.iftype = NL80211_IFTYPE_MESH_POINT; CHECK(0);
+
+    /* AP and VLAN bridge forwarding must still see non-local unicast. */
+    skb.pkt_type = PACKET_OTHERHOST;
+    dev.bridged = true;
+    wdev.iftype = NL80211_IFTYPE_AP; CHECK(1);
+    wdev.iftype = NL80211_IFTYPE_AP_VLAN; CHECK(1);
+    mt.active = false; CHECK(0);
+    mt.active = true;
+    mt.mmio.ppe_dev = NULL; CHECK(0);
+    mt.mmio.ppe_dev = &ppe;
+    skb.mac_set = false; CHECK(0);
+    skb.mac_set = true;
+    dev.ieee80211_ptr = NULL; CHECK(0);
+    skb.dev = NULL; CHECK(0);
+#undef CHECK
+    puts("NPU RX: routed STA and AP/VLAN PPE admission passed");
+}
+
 static struct mt76_queue setup(int tail, int count)
 {
     memset(pages, 0, sizeof(pages));
@@ -156,6 +234,7 @@ int main(void)
     struct napi_struct *napi = &dev.napi[RXQ];
     unsigned int cases = 0;
 
+    test_ppe();
     napi->dev = &dev;
     for (int tail = 0; tail < SLOTS; tail++) {
         for (int count = 0; count <= SLOTS; count++) {
@@ -355,11 +434,13 @@ def main():
     source = (root / 'npu.c').read_text()
     start = source.index('void mt76_npu_queue_cleanup(')
     end = source.index('\nvoid mt76_npu_rx_info(', start)
+    ppe = source.index('void mt76_npu_check_ppe(', end)
+    ppe_end = source.index('EXPORT_SYMBOL_GPL(mt76_npu_check_ppe)', ppe)
     with tempfile.TemporaryDirectory(prefix='mt76-npu-rx-') as directory:
         work = pathlib.Path(directory)
         test_probe_unwind(root, work)
         harness = work / 'rx.c'
-        harness.write_text(STUBS + source[start:end] + CASES)
+        harness.write_text(STUBS + source[start:end] + source[ppe:ppe_end] + CASES)
         for fragments in (2, 17):
             binary = work / f'rx-{fragments}'
             subprocess.run([
