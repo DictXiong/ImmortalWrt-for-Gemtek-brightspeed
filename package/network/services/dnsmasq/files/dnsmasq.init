@@ -1287,6 +1287,11 @@ dnsmasq_start()
 
 	procd_open_instance $cfg
 	procd_set_param command $PROG -C $CONFIGFILE -k -x /var/run/dnsmasq/dnsmasq."${cfg}".pid
+	# Retry once before the WISP probe expires. An explicit setting in
+	# dnsmasq.conf overrides a command-line default without a duplicate key.
+	if [ -x /usr/libexec/wisp.uc ] && [ "$dnssec" -eq 0 ]; then
+		procd_append_param command --fast-dns-retry=750,2000
+	fi
 	procd_set_param file $CONFIGFILE
 	procd_set_param env DNSMASQ_LEASE_CLOCK="/var/run/dnsmasq/dnsmasq.$cfg.clock"
 	[ -n "$user_dhcpscript" ] && procd_append_param env USER_DHCPSCRIPT="$user_dhcpscript"
