@@ -1,0 +1,29 @@
+Subject: [PATCH] net: airoha: npu: isolate WLAN RX interrupt status by queue
+
+The two WLAN RX interrupts share a write-one-to-clear status register.
+mt76 writes back the value returned by wlan_get_irq_status() and then
+schedules NAPI only for the queue which took the interrupt. Returning
+both bits can therefore consume the other queue's only wakeup. With
+a small AQL window this can leave a completed TX notification pending
+indefinitely, with no further transmissions to generate an interrupt.
+
+Report only the requesting RX queue's bit, using the same mask as the
+enable and disable callbacks. Return no pending work on read failure.
+
+--- a/drivers/net/ethernet/airoha/airoha_npu.c
++++ b/drivers/net/ethernet/airoha/airoha_npu.c
+@@ -527,8 +527,12 @@ static u32 airoha_npu_wlan_irq_status_get(struct airoha_npu *npu, int q)
+ {
+ 	u32 val;
+ 
+-	regmap_read(npu->regmap, REG_IRQ_STATUS, &val);
+-	return val;
++	if (q != 0 && q != 1)
++		return 0;
++	if (regmap_read(npu->regmap, REG_IRQ_STATUS, &val))
++		return 0;
++
++	return val & NPU_IRQ_RX_MASK(q);
+ }
+ 
+ static void airoha_npu_wlan_irq_enable(struct airoha_npu *npu, int q)
