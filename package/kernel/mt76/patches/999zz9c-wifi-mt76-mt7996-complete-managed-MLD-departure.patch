@@ -1,0 +1,382 @@
+Subject: [PATCH] wifi: mt76: mt7996: finish managed MLO leave before peer teardown
+
+On Airoha a protected link-unspecified STA departure can be queued to
+ALTX on an unsuitable link. For an intact unconstrained pair let the
+firmware choose the band and translate the addresses on an AC queue.
+Retain the key, TXD WCID, management token and explicit link semantics.
+
+Request MPDU status for the final unicast frame. Keep the peer alive
+through the sleepable managed completion hook, with a bounded wait.
+Report hardware errors separately from missing feedback.
+
+--- a/mt76.h
++++ b/mt76.h
+@@ -532,6 +532,7 @@
+ #define MT_TX_CB_DMA_DONE		BIT(0)
+ #define MT_TX_CB_TXS_DONE		BIT(1)
+ #define MT_TX_CB_TXS_FAILED		BIT(2)
++#define MT_TX_CB_MGD_DISCONNECT		BIT(3)
+ 
+ #define MT_PACKET_ID_MASK		GENMASK(6, 0)
+ #define MT_PACKET_ID_NO_ACK		0
+--- a/mt7996/mt7996.h
++++ b/mt7996/mt7996.h
+@@ -6,6 +6,7 @@
+ #ifndef __MT7996_H
+ #define __MT7996_H
+ 
++#include <linux/completion.h>
+ #include <linux/interrupt.h>
+ #include <linux/ktime.h>
+ #include "../mt76_connac.h"
+@@ -482,6 +483,13 @@
+ 	struct mt76_vif_data mt76;
+ 
+ 	struct mt7996_vif_link_info link_info[IEEE80211_MLD_MAX_NUM_LINKS];
++
++	/* Managed teardown is serialized by the wiphy lock. TXS takes
++	 * mt76.status_lock and may run before mgd_complete_tx().
++	 */
++	struct completion leave_done;
++	bool leave_pending;
++	bool leave_acked;
+ 
+ 	u8 mld_group_idx;
+ 	u8 mld_remap_idx;
+@@ -771,6 +779,19 @@
+ 		u32 requests;
+ 		u32 replies;
+ 		u32 peer_rate_updates;
++		u32 leave_requests;
++		u32 leave_waits;
++		u32 leave_timeouts;
++		u32 leave_acks;
++		u32 leave_alternates;
++		u32 leave_auto;
++		u32 leave_ack_timeout;
++		u32 leave_rts_timeout;
++		u32 leave_queue_timeout;
++		u32 leave_band;
++		u32 leave_attempts;
++		u32 leave_delay;
++		u32 leave_wcid;
+ 		u64 sample_ms;
+ 	} npu_sta;
+ 
+--- a/mt7996/debugfs.c
++++ b/mt7996/debugfs.c
+@@ -1549,6 +1549,32 @@
+ 				   &dev->npu_sta.replies);
+ 		debugfs_create_u32("npu_sta_peer_rate_updates", 0400, dir,
+ 				   &dev->npu_sta.peer_rate_updates);
++		debugfs_create_u32("npu_sta_leave_requests", 0400, dir,
++				   &dev->npu_sta.leave_requests);
++		debugfs_create_u32("npu_sta_leave_waits", 0400, dir,
++				   &dev->npu_sta.leave_waits);
++		debugfs_create_u32("npu_sta_leave_timeouts", 0400, dir,
++				   &dev->npu_sta.leave_timeouts);
++		debugfs_create_u32("npu_sta_leave_acks", 0400, dir,
++				   &dev->npu_sta.leave_acks);
++		debugfs_create_u32("npu_sta_leave_alternates", 0400, dir,
++				   &dev->npu_sta.leave_alternates);
++		debugfs_create_u32("npu_sta_leave_auto", 0400, dir,
++				   &dev->npu_sta.leave_auto);
++		debugfs_create_u32("npu_sta_leave_ack_timeout", 0400, dir,
++				   &dev->npu_sta.leave_ack_timeout);
++		debugfs_create_u32("npu_sta_leave_rts_timeout", 0400, dir,
++				   &dev->npu_sta.leave_rts_timeout);
++		debugfs_create_u32("npu_sta_leave_queue_timeout", 0400, dir,
++				   &dev->npu_sta.leave_queue_timeout);
++		debugfs_create_u32("npu_sta_leave_band", 0400, dir,
++				   &dev->npu_sta.leave_band);
++		debugfs_create_u32("npu_sta_leave_attempts", 0400, dir,
++				   &dev->npu_sta.leave_attempts);
++		debugfs_create_u32("npu_sta_leave_delay", 0400, dir,
++				   &dev->npu_sta.leave_delay);
++		debugfs_create_u32("npu_sta_leave_wcid", 0400, dir,
++				   &dev->npu_sta.leave_wcid);
+ 		debugfs_create_u64("npu_sta_sample_ms", 0400, dir,
+ 				   &dev->npu_sta.sample_ms);
+ 	}
+--- a/mt7996/main.c
++++ b/mt7996/main.c
+@@ -980,6 +980,8 @@
+ 	unsigned long started = 0;
+ 	int i, err = 0;
+ 
++	init_completion(&mvif->leave_done);
++	mvif->leave_pending = false;
+ 	mutex_lock(&dev->mt76.mutex);
+ 
+ 	for (i = 0; i < MT7996_MAX_RADIOS; i++) {
+@@ -3378,6 +3380,102 @@
+ 	return mt7996_mac_sta_event(dev, vif, sta, ev);
+ }
+ 
++static bool
++mt7996_mgd_leaving(struct mt7996_dev *dev, struct ieee80211_vif *vif,
++		   struct ieee80211_prep_tx_info *info)
++{
++	return info->was_assoc && vif->type == NL80211_IFTYPE_STATION &&
++	       ieee80211_vif_is_mld(vif) && mt7996_npu_sta_active(dev) &&
++	       (info->subtype == IEEE80211_STYPE_DEAUTH ||
++		info->subtype == IEEE80211_STYPE_DISASSOC);
++}
++
++static void
++mt7996_mgd_prepare_tx(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
++		      struct ieee80211_prep_tx_info *info)
++{
++	struct mt7996_vif *mvif = (void *)vif->drv_priv;
++	struct mt7996_dev *dev = mt7996_hw_dev(hw);
++
++	if (!mt7996_mgd_leaving(dev, vif, info))
++		return;
++
++	spin_lock_bh(&dev->mt76.status_lock);
++	reinit_completion(&mvif->leave_done);
++	mvif->leave_acked = false;
++	WRITE_ONCE(mvif->leave_pending, true);
++	dev->npu_sta.leave_requests++;
++	spin_unlock_bh(&dev->mt76.status_lock);
++}
++
++static void
++mt7996_mgd_complete_tx(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
++		       struct ieee80211_prep_tx_info *info)
++{
++	struct mt7996_vif *mvif = (void *)vif->drv_priv;
++	struct mt7996_dev *dev = mt7996_hw_dev(hw);
++	unsigned long done;
++
++	if (!READ_ONCE(mvif->leave_pending) || !info->was_assoc ||
++	    (info->subtype != IEEE80211_STYPE_DEAUTH &&
++	     info->subtype != IEEE80211_STYPE_DISASSOC))
++		return;
++
++	/* mt76_tx() only queues the skb. Keep the peer and key until the
++	 * matching MPDU status, with a bound if status is lost or the
++	 * frame never makes it to hardware. Never sleep under status_lock.
++	 */
++	if (!completion_done(&mvif->leave_done))
++		dev->npu_sta.leave_waits++;
++	done = wait_for_completion_timeout(&mvif->leave_done,
++					   MT_TX_STATUS_SKB_TIMEOUT);
++
++	spin_lock_bh(&dev->mt76.status_lock);
++	WRITE_ONCE(mvif->leave_pending, false);
++	if (!done)
++		dev->npu_sta.leave_timeouts++;
++	else if (mvif->leave_acked)
++		dev->npu_sta.leave_acks++;
++	spin_unlock_bh(&dev->mt76.status_lock);
++}
++
++/* mt7996_tx() holds RCU. Only choose a link for an unspecified
++ * disconnect on a live two-link STA. This also selects the fallback
++ * band when hardware address translation is unavailable.
++ */
++static u8
++mt7996_mgd_leave_link(struct mt7996_sta *msta, struct ieee80211_vif *vif,
++		      u8 id, u8 ac)
++{
++	struct mt7996_sta_link *link, *peer;
++	unsigned long now = jiffies;
++	u16 active = READ_ONCE(vif->active_links);
++	u8 other;
++
++	if (id >= IEEE80211_MLD_MAX_NUM_LINKS ||
++	    hweight16(active) != 2 || !(active & BIT(id)) ||
++	    active != READ_ONCE(vif->valid_links) ||
++	    (active & READ_ONCE(msta->tx_released_links)) ||
++	    READ_ONCE(msta->neg_ttlm.valid))
++		return id;
++
++	other = __ffs(active & ~BIT(id));
++	link = mt7996_sta_link(msta, id);
++	peer = mt7996_sta_link(msta, other);
++	if (!link || !peer || !link->wcid.link_valid ||
++	    !peer->wcid.link_valid || !peer->wcid.sta ||
++	    peer->wcid.sta_disabled ||
++	    !READ_ONCE(link->reported_rate.legacy) ||
++	    !(READ_ONCE(peer->reported_rate.flags) & RATE_INFO_FLAGS_EHT_MCS) ||
++	    now - READ_ONCE(link->rate_stamp) > HZ ||
++	    now - READ_ONCE(peer->rate_stamp) > HZ ||
++	    mt7996_sta_tx_enabled_link_get(msta, other, ac) != other ||
++	    (READ_ONCE(msta->vif->quiet_links) & BIT(other)))
++		return id;
++
++	return other;
++}
++
+ static void mt7996_tx(struct ieee80211_hw *hw,
+ 		      struct ieee80211_tx_control *control,
+ 		      struct sk_buff *skb)
+@@ -3410,6 +3508,20 @@
+ 	 */
+ 	if (link_id == IEEE80211_LINK_UNSPECIFIED) {
+ 		link_id = deflink_id;
++		if (mvif && msta && sta->mlo && READ_ONCE(mvif->leave_pending) &&
++		    !(info->flags & (IEEE80211_TX_CTL_HW_80211_ENCAP |
++				     IEEE80211_TX_CTL_TX_OFFCHAN))) {
++			struct ieee80211_hdr *hdr = (void *)skb->data;
++
++			if ((ieee80211_is_deauth(hdr->frame_control) ||
++			     ieee80211_is_disassoc(hdr->frame_control)) &&
++			    is_unicast_ether_addr(hdr->addr1)) {
++				link_id = mt7996_mgd_leave_link(msta, vif, deflink_id,
++								skb_get_queue_mapping(skb));
++				if (link_id != deflink_id)
++					dev->npu_sta.leave_alternates++;
++			}
++		}
+ 		if (msta)
+ 			link_id = mt7996_sta_tx_enabled_link_get(msta, link_id,
+ 								 skb_get_queue_mapping(skb));
+@@ -5149,6 +5261,8 @@
+ 	.configure_filter = mt7996_configure_filter,
+ 	.vif_cfg_changed = mt7996_vif_cfg_changed,
+ 	.link_info_changed = mt7996_link_info_changed,
++	.mgd_prepare_tx = mt7996_mgd_prepare_tx,
++	.mgd_complete_tx = mt7996_mgd_complete_tx,
+ 	.sta_state = mt7996_sta_state,
+ 	.sta_pre_rcu_remove = mt7996_sta_pre_rcu_remove,
+ 	.link_sta_rc_update = mt7996_link_sta_rc_update,
+--- a/mt7996/mac.c
++++ b/mt7996/mac.c
+@@ -1199,6 +1199,37 @@
+ 	return mlink && mlink->wcid == wcid;
+ }
+ 
++/* A fixed ALTX frame cannot follow the firmware's active data path.
++ * Limit automatic selection to an intact, keyed, two-link MLD pair.
++ * The host DMA queue and its management token accounting stay intact.
++ */
++static bool
++mt7996_mgd_auto_link(struct mt7996_sta *msta, struct ieee80211_vif *vif,
++		     u8 ac)
++{
++	unsigned long active = READ_ONCE(vif->active_links);
++	u16 pair = READ_ONCE(msta->peer_mld_links);
++	unsigned int i;
++
++	if (ac >= IEEE80211_NUM_ACS || vif->type != NL80211_IFTYPE_STATION ||
++	    hweight16(active) != 2 || active != READ_ONCE(vif->valid_links) ||
++	    active != mt7996_sta_tx_usable_links(msta, active) ||
++	    !pair || (pair & ~active) ||
++	    (active & READ_ONCE(msta->vif->quiet_links)) ||
++	    READ_ONCE(msta->neg_ttlm.valid))
++		return false;
++
++	for_each_set_bit(i, &active, IEEE80211_MLD_MAX_NUM_LINKS) {
++		struct mt7996_sta_link *link = mt7996_sta_link(msta, i);
++
++		if (!link || !link->wcid.sta || link->wcid.sta_disabled ||
++		    READ_ONCE(link->wcid.hw_key_idx) == (u8)-1)
++			return false;
++	}
++
++	return true;
++}
++
+ int mt7996_tx_prepare_skb(struct mt76_dev *mdev, void *txwi_ptr,
+ 			  enum mt76_txq_id qid, struct mt76_wcid *wcid,
+ 			  struct ieee80211_sta *sta,
+@@ -1222,6 +1253,7 @@
+ 	bool host_txd, fixed_link = false, link_addr = false;
+ 	bool mld_peer = sta && sta->mlo;
+ 	bool eapol = mld_peer && pae && !is_8023;
++	bool leaving;
+ 	bool translated = false;
+ 	int tid = -1;
+ 	u8 link_id;
+@@ -1242,6 +1274,18 @@
+ 	else
+ 		link_id = u32_get_bits(info->control.flags,
+ 				       IEEE80211_TX_CTRL_MLO_LINK);
++
++	if (link_id == IEEE80211_LINK_UNSPECIFIED && !is_8023 &&
++	    mld_peer && mvif && key && qid == MT_TXQ_PSD &&
++	    READ_ONCE(mvif->leave_pending) &&
++	    !(info->flags & (IEEE80211_TX_CTL_TX_OFFCHAN |
++			     IEEE80211_TX_CTL_NO_ACK)) &&
++	    ieee80211_is_deauth(hdr->frame_control) &&
++	    is_unicast_ether_addr(hdr->addr1) &&
++	    mt7996_mgd_auto_link(msta, vif, skb_get_queue_mapping(tx_info->skb))) {
++		qid = skb_get_queue_mapping(tx_info->skb);
++		dev->npu_sta.leave_auto++;
++	}
+ 
+ 	if (link_id != IEEE80211_LINK_UNSPECIFIED) {
+ 		fixed_link = mld_peer;
+@@ -1333,7 +1377,17 @@
+ 	if (is_8023)
+ 		host_txd |= eth_type_vlan(((struct ethhdr *)hdr)->h_proto);
+ 
++	leaving = !is_8023 && mld_peer && mvif &&
++		  READ_ONCE(mvif->leave_pending) &&
++		  (ieee80211_is_deauth(hdr->frame_control) ||
++		   ieee80211_is_disassoc(hdr->frame_control)) &&
++		  is_unicast_ether_addr(hdr->addr1);
++	if (leaving)
++		info->flags |= IEEE80211_TX_CTL_REQ_TX_STATUS;
++
+ 	pid = mt76_tx_status_skb_add(mdev, wcid, tx_info->skb);
++	if (leaving && pid >= MT_PACKET_ID_FIRST)
++		mt76_tx_skb_cb(tx_info->skb)->flags |= MT_TX_CB_MGD_DISCONNECT;
+ 	memset(txwi_ptr, 0, MT_TXD_SIZE);
+ 	/* Transmit non qos data by 802.11 header and need to fill txd by host*/
+ 	host_txd |= pid >= MT_PACKET_ID_FIRST;
+@@ -1690,6 +1744,28 @@
+ 	}
+ }
+ 
++static void
++mt7996_mac_leave_status(struct mt76_wcid *wcid, struct sk_buff *skb, bool ack)
++{
++	struct mt7996_sta_link *link;
++	struct mt7996_vif *mvif;
++
++	if (!(mt76_tx_skb_cb(skb)->flags & MT_TX_CB_MGD_DISCONNECT) ||
++	    !wcid->sta)
++		return;
++
++	link = container_of(wcid, struct mt7996_sta_link, wcid);
++	if (!link->sta)
++		return;
++
++	mvif = link->sta->vif;
++	if (!mvif || !mvif->leave_pending)
++		return;
++
++	mvif->leave_acked = ack;
++	complete(&mvif->leave_done);
++}
++
+ static bool
+ mt7996_mac_add_txs_skb(struct mt7996_dev *dev, struct mt76_wcid *wcid,
+ 		       int pid, __le32 *txs_data)
+@@ -1712,6 +1788,23 @@
+ 			info = IEEE80211_SKB_CB(skb);
+ 			if (!(txs & MT_TXS0_ACK_ERROR_MASK))
+ 				info->flags |= IEEE80211_TX_STAT_ACK;
++			if (mt76_tx_skb_cb(skb)->flags & MT_TX_CB_MGD_DISCONNECT) {
++				if (txs & MT_TXS0_ACK_TIMEOUT)
++					dev->npu_sta.leave_ack_timeout++;
++				if (txs & MT_TXS0_RTS_TIMEOUT)
++					dev->npu_sta.leave_rts_timeout++;
++				if (txs & MT_TXS0_QUEUE_TIMEOUT)
++					dev->npu_sta.leave_queue_timeout++;
++				dev->npu_sta.leave_band =
++					le32_get_bits(txs_data[2], MT_TXS2_BAND);
++				dev->npu_sta.leave_wcid = wcid->idx;
++				dev->npu_sta.leave_delay =
++					le32_get_bits(txs_data[2], MT_TXS2_TX_DELAY);
++				dev->npu_sta.leave_attempts =
++					le32_get_bits(txs_data[5], MT_TXS5_F0_TX_COUNT);
++				mt7996_mac_leave_status(wcid, skb,
++							!(txs & MT_TXS0_ACK_ERROR_MASK));
++			}
+ 
+ 			info->status.ampdu_len = 1;
+ 			info->status.ampdu_ack_len =
