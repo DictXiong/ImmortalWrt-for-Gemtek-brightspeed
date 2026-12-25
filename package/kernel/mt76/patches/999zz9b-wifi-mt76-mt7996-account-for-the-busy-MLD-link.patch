@@ -1,0 +1,215 @@
+Subject: [PATCH] wifi: mt76: mt7996: base STA airtime on the busy MLD link
+
+On Airoha the TXD names a member of the retained PEER_MLD pair. Its
+latest report can stay at a legacy rate while the other link carries
+nearly all data at EHT rates. Propagating the idle rate to mac80211
+exhausts the shared station AQL window with a few frames.
+
+Use recent, same-batch delivery evidence for the two live links. Refresh
+the estimate on both rate and complete ADM events. Keep raw rates for
+station queries and leave rate control and the AQL policy unchanged.
+
+--- a/mt7996/mt7996.h
++++ b/mt7996/mt7996.h
+@@ -304,6 +304,11 @@
+ 	u64 rx_bytes_last;
+ 	u64 rx_bytes_base;
+ 	bool adm_valid;
++	u32 adm_batch;
++	u64 adm_tx;
++	unsigned long adm_stamp;
++	struct rate_info reported_rate;
++	unsigned long rate_stamp;
+ 
+ 	unsigned long changed;
+ 
+@@ -765,6 +770,7 @@
+ 		unsigned long next;
+ 		u32 requests;
+ 		u32 replies;
++		u32 peer_rate_updates;
+ 		u64 sample_ms;
+ 	} npu_sta;
+ 
+--- a/mt7996/mcu.c
++++ b/mt7996/mcu.c
+@@ -1150,12 +1150,76 @@
+ 	return 0;
+ }
+ 
++/* The TXD WCID identifies a PEER_MLD pair. TX status feeds a single
++ * last_rate_info to mac80211 AQL even when the peer link sent the data.
++ * Keep the per-link MCU reports intact for station statistics.
++ */
++static bool
++mt7996_mcu_prefer_data_link(struct mt7996_sta_link *link,
++			    struct mt7996_sta_link *peer, unsigned long now)
++{
++	u16 legacy = link->reported_rate.legacy;
++
++	if (!legacy || !link->adm_valid || !peer->adm_valid ||
++	    link->adm_batch != peer->adm_batch ||
++	    now - link->rate_stamp > HZ ||
++	    !(peer->reported_rate.flags & RATE_INFO_FLAGS_EHT_MCS) ||
++	    now - link->adm_stamp > HZ || now - peer->adm_stamp > HZ ||
++	    now - peer->rate_stamp > HZ)
++		return false;
++
++	/* Require the peer to carry at least 64 times as many bytes in
++	 * one ADM interval and more than a whole second at the legacy
++	 * rate (100 kbit/s units). Avoid overriding mixed traffic.
++	 */
++	return peer->adm_tx > (u64)legacy * 12500 &&
++	       link->adm_tx <= (peer->adm_tx >> 6);
++}
++
++static void
++mt7996_mcu_tx_status_rate(struct mt7996_dev *dev, struct mt7996_sta_link *link)
++{
++	struct mt7996_sta *msta = link->sta;
++	struct rate_info rate = link->reported_rate;
++	struct mt7996_sta_link *peer;
++	struct ieee80211_vif *vif;
++	u16 active;
++
++	if (!rate.legacy || !link->wcid.link_valid || link->wcid.sta_disabled ||
++	    !mt7996_npu_sta_active(dev) ||
++	    READ_ONCE(dev->npu_sta.disabled) || !msta || !msta->vif)
++		goto out;
++
++	vif = container_of((void *)msta->vif, struct ieee80211_vif, drv_priv);
++	active = READ_ONCE(vif->active_links);
++	if (vif->type != NL80211_IFTYPE_STATION || hweight16(active) != 2 ||
++	    active != READ_ONCE(vif->valid_links) ||
++	    (active & READ_ONCE(msta->tx_released_links)) ||
++	    link->wcid.link_id >= IEEE80211_MLD_MAX_NUM_LINKS ||
++	    !(active & BIT(link->wcid.link_id)))
++		goto out;
++
++	rcu_read_lock();
++	peer = mt7996_sta_link(msta, __ffs(active & ~BIT(link->wcid.link_id)));
++	if (peer && peer->wcid.sta && peer->wcid.link_valid &&
++	    !peer->wcid.sta_disabled && peer->adm_batch == dev->npu_sta.replies &&
++	    mt7996_mcu_prefer_data_link(link, peer, jiffies)) {
++		rate = peer->reported_rate;
++		dev->npu_sta.peer_rate_updates++;
++	}
++	rcu_read_unlock();
++out:
++	link->wcid.rate = rate;
++}
++
+ static void
+ mt7996_mcu_update_tx_rate(struct mt7996_dev *dev, struct mt76_wcid *wcid,
+ 			  const struct all_sta_trx_rate *mcu_rate)
+ {
+ 	struct mt76_phy *mphy = mt76_dev_phy(&dev->mt76, wcid->phy_idx);
+ 	struct ieee80211_supported_band *sband;
++	struct mt7996_sta_link *link;
++	struct rate_info report = {};
+ 
+ 	/* nothing reads the rate of a wcid without a station */
+ 	if (!wcid->sta || !mphy->chandef.chan)
+@@ -1168,8 +1232,14 @@
+ 	else
+ 		sband = &mphy->sband_2g.sband;
+ 
+-	if (mt7996_mcu_tx_rate_parse(&wcid->rate, sband, mcu_rate))
++	link = container_of(wcid, struct mt7996_sta_link, wcid);
++	if (mt7996_mcu_tx_rate_parse(&report, sband, mcu_rate))
+ 		dev_err(dev->mt76.dev, "Failed to update TX rate\n");
++	if (report.flags || report.legacy) {
++		link->reported_rate = report;
++		link->rate_stamp = jiffies;
++	}
++	mt7996_mcu_tx_status_rate(dev, link);
+ }
+ 
+ static struct ieee80211_sta *
+@@ -1410,6 +1480,15 @@
+ 				tx += bytes;
+ 				rx += le32_to_cpu(adm->rx_bytes[ac]);
+ 			}
++			if (npu) {
++				struct mt7996_sta_link *link;
++
++				link = container_of(wcid, struct mt7996_sta_link,
++						    wcid);
++				link->adm_batch = dev->npu_sta.replies;
++				link->adm_tx = tx;
++				link->adm_stamp = jiffies;
++			}
+ 			WRITE_ONCE(wcid->stats.tx_bytes, wcid->stats.tx_bytes + tx);
+ 			WRITE_ONCE(wcid->stats.rx_bytes, wcid->stats.rx_bytes + rx);
+ 			break;
+@@ -1431,8 +1510,31 @@
+ 		}
+ 	}
+ 
+-	if (npu && sta_num)
+-		WRITE_ONCE(dev->npu_sta.sample_ms, ktime_to_ms(ktime_get()));
++	if (!npu || !sta_num)
++		return;
++
++	/* Rate polls can precede the ADM reply. Re-evaluate the estimate
++	 * once both deltas are visible, irrespective of their wire order.
++	 * Only legacy entries can be using another link's rate. A new
++	 * interval with no traffic on the peer must clear that estimate.
++	 */
++	for (i = 0; i < sta_num; i++) {
++		const struct all_sta_adm_stat *adm;
++		struct mt7996_sta_link *link;
++		struct mt76_wcid *wcid;
++
++		adm = (void *)res->adm_stat + i * elem_size;
++		wcid = mt76_wcid_ptr(dev, le16_to_cpu(adm->wlan_idx));
++		if (!wcid || !wcid->sta)
++			continue;
++
++		link = container_of(wcid, struct mt7996_sta_link, wcid);
++		if (link->reported_rate.legacy &&
++		    link->adm_batch == dev->npu_sta.replies)
++			mt7996_mcu_tx_status_rate(dev, link);
++	}
++
++	WRITE_ONCE(dev->npu_sta.sample_ms, ktime_to_ms(ktime_get()));
+ }
+ 
+ static void
+--- a/mt7996/debugfs.c
++++ b/mt7996/debugfs.c
+@@ -1547,6 +1547,8 @@
+ 				   &dev->npu_sta.requests);
+ 		debugfs_create_u32("npu_sta_replies", 0400, dir,
+ 				   &dev->npu_sta.replies);
++		debugfs_create_u32("npu_sta_peer_rate_updates", 0400, dir,
++				   &dev->npu_sta.peer_rate_updates);
+ 		debugfs_create_u64("npu_sta_sample_ms", 0400, dir,
+ 				   &dev->npu_sta.sample_ms);
+ 	}
+--- a/mt7996/main.c
++++ b/mt7996/main.c
+@@ -1960,6 +1960,12 @@
+ static void mt7996_sta_bytes_init(struct mt7996_sta_link *link)
+ {
+ 	link->adm_valid = false;
++	link->adm_batch = 0;
++	link->adm_tx = 0;
++	link->adm_stamp = 0;
++	link->rate_stamp = 0;
++	memset(&link->reported_rate, 0, sizeof(link->reported_rate));
++	memset(&link->wcid.rate, 0, sizeof(link->wcid.rate));
+ 	link->wcid.stats.tx_bytes = 0;
+ 	link->wcid.stats.rx_bytes = 0;
+ 	link->tx_bytes_last = 0;
+@@ -3856,7 +3862,9 @@
+ static bool mt7996_wcid_txrate_get(struct mt76_wcid *wcid,
+ 				   struct rate_info *txrate)
+ {
+-	struct rate_info rate = wcid->rate;
++	struct mt7996_sta_link *link = container_of(wcid, struct mt7996_sta_link,
++						    wcid);
++	struct rate_info rate = link->reported_rate;
+ 
+ 	if (!rate.legacy && !rate.flags)
+ 		return false;
