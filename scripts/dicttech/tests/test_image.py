@@ -256,9 +256,15 @@ class ImageChecks(unittest.TestCase):
                     with self.assertRaisesRegex(check.ImageError, 'FIT boot recovery support'):
                         check.check_image(fit(nodes, meta, boot_recovery=not expected), layout, role=role)
 
-    def test_w1701k_uses_vendor_layout_and_rejects_the_xr1710g_ubi_layout(self):
+    def test_vendor_layout_requires_matching_board_phy_and_recovery(self):
+        for model in ('w1700k', 'w1701k'):
+            with self.subTest(model=model):
+                self.check_vendor_layout(model)
+
+    def check_vendor_layout(self, model):
+        board = f'gemtek,{model}-ubi'
         nodes = device('legacy')
-        nodes['/']['compatible'] = text('gemtek,w1701k-ubi') + text('airoha,an7581')
+        nodes['/']['compatible'] = text(board) + text('airoha,an7581')
         table = '/soc/nand/partitions'
         for part in ('bootloader@0', 'uenv@200000', 'dsd@400000'):
             del nodes[table + '/' + part]
@@ -266,25 +272,34 @@ class ImageChecks(unittest.TestCase):
             'label': text('vendor'), 'reg': cell(0, 0x600000), 'read-only': b'',
         }
         meta = metadata('ubi')
-        meta['new_supported_devices'] = ['gemtek,w1701k-ubi']
-        meta['version']['board'] = 'gemtek_w1701k-ubi'
-        for port in (2, 4):
-            nodes[f'/soc/ethernet@1fb50000/ethernet@{port}']['phy-mode'] = text('2500base-x')
-        nodes['/soc/ethernet@1fb50000/ethernet@2']['nvmem-cells'] = cell(62, 5)
+        meta['new_supported_devices'] = [board]
+        meta['version']['board'] = board.replace(',', '_')
+        if model == 'w1701k':
+            for port in (2, 4):
+                nodes[f'/soc/ethernet@1fb50000/ethernet@{port}']['phy-mode'] = text('2500base-x')
+            nodes['/soc/ethernet@1fb50000/ethernet@2']['nvmem-cells'] = cell(62, 5)
         for role in ('gateway', 'ap'):
             with self.subTest(role=role):
                 meta['firmware_variant'] = 'ap' if role == 'ap' else 'router'
-                report = check.check_image(fit(nodes, meta, boot_recovery=True), 'ubi', device='w1701k', role=role)
-                self.assertEqual(report['factory_cell_format'], 'w1701k-ubi')
+                report = check.check_image(fit(nodes, meta, boot_recovery=True), 'ubi', device=model, role=role)
+                self.assertEqual(report['factory_cell_format'], f'{model}-ubi')
                 self.assertTrue(report['boot_recovery'])
                 with self.assertRaisesRegex(check.ImageError, 'FIT boot recovery support'):
-                    check.check_image(fit(nodes, meta), 'ubi', device='w1701k', role=role)
+                    check.check_image(fit(nodes, meta), 'ubi', device=model, role=role)
         with self.assertRaisesRegex(check.ImageError, 'supported device'):
             check.check_image(fit(nodes, meta), 'ubi')
+        other = 'w1701k' if model == 'w1700k' else 'w1700k'
+        with self.assertRaisesRegex(check.ImageError, 'supported device'):
+            check.check_image(fit(nodes, meta), 'ubi', device=other)
+        with self.assertRaisesRegex(check.ImageError, 'Unsupported Full'):
+            check.check_image(fit(nodes, meta), 'legacy', device=model)
+        nodes['/soc/ethernet@1fb50000/ethernet@4']['phy-mode'] = text('sgmii')
+        with self.assertRaisesRegex(check.ImageError, 'copper PHY'):
+            check.check_image(fit(nodes, meta), 'ubi', device=model)
         wrong = device('ubi')
         wrong['/']['compatible'] = nodes['/']['compatible']
         with self.assertRaisesRegex(check.ImageError, 'NAND partitions'):
-            check.check_image(fit(wrong, meta), 'ubi', device='w1701k')
+            check.check_image(fit(wrong, meta), 'ubi', device=model)
 
     def test_compiled_fit_rejects_retired_an7581_cpu_dvfs_bindings(self):
         for layout in ('legacy', 'ubi'):

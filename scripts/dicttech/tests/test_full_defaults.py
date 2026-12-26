@@ -143,13 +143,15 @@ elif args[0]!='commit': sys.exit(5)
         self.run_script(MIGRATE, [('/etc/wrtix/identity.json', marker)])
         self.assertEqual(self.state.read_text(), '{}')
 
-    def test_w1701k_uses_hardware_dhcp_client_id_without_xr1710g_port_migration(self):
-        (self.root / 'system.sh').write_text('board_name() { echo gemtek,w1701k-ubi; }\n')
+    def test_w1700k_and_w1701k_use_hardware_dhcp_client_id_without_xr1710g_port_migration(self):
         functions = self.root / 'functions.sh'
         functions.write_text('config_load() { :; }\nconfig_foreach() { exit 10; }\n'
                              'config_get() { case "$3" in proto) proto=dhcp;; esac; }\n')
-        self.run_script(MIGRATE, [('/lib/functions.sh', functions)])
-        self.assertEqual(json.loads(self.state.read_text()), {'network.wan.sendclientid': 'hardware'})
+        for board in ('gemtek,w1700k-ubi', 'gemtek,w1701k-ubi'):
+            self.state.write_text('{}')
+            (self.root / 'system.sh').write_text(f'board_name() {{ echo {board}; }}\n')
+            self.run_script(MIGRATE, [('/lib/functions.sh', functions)])
+            self.assertEqual(json.loads(self.state.read_text()), {'network.wan.sendclientid': 'hardware'})
 
     def role_inputs(self, role):
         marker = self.root / 'role'; marker.write_text(role + '\n')
@@ -199,6 +201,7 @@ elif args[0]!='commit': sys.exit(5)
         functions.write_text('board_config_update() { :; }\nboard_config_flush() { :; }\nucidef_set_hostname() { :; }\nucidef_set_interface_lan() { uci set "network.lan.ports=$1"; uci set "network.lan.proto=$2"; }\nucidef_set_interfaces_lan_wan() { uci set "network.lan.ports=$1"; uci set "network.wan.device=$2"; }\n')
         for board, lan, wan in (('gemtek,xr1710g', 'lan2 lan3 lan4', 'wan'),
                                ('gemtek,xr1710g-ubi', 'lan2 lan3 lan4', 'wan'),
+                               ('gemtek,w1700k-ubi', 'lan2 lan3 lan4', 'wan'),
                                ('gemtek,w1701k-ubi', 'lan2', 'lan1')):
             (self.root / 'system.sh').write_text(f'board_name() {{ echo {board}; }}\n')
             for role in ('gateway', 'ap'):

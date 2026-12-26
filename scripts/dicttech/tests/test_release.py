@@ -95,7 +95,7 @@ class ReleaseTests(unittest.TestCase):
                      'passed':True, 'layout':d['layout'], 'compatible':[audit_device or board],
                      'role': role, 'boot_recovery_rootfs_checked': True,
                      'metadata': {'firmware_variant': variant or ('ap' if role == 'ap' else 'router')},
-                     'boot_recovery': (device == 'w1701k' or d['layout'] == 'legacy') if audit_recovery is None else audit_recovery,
+                     'boot_recovery': (device in ('w1700k', 'w1701k') or d['layout'] == 'legacy') if audit_recovery is None else audit_recovery,
                      'image_sha256':hashlib.sha256(image_data).hexdigest()}).encode()}
         if extra:members.update(extra)
         bundle=folder/(prefix+'.tar.gz')
@@ -234,8 +234,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual({d['role'] for d in x['variants']},set(r.ROLES));self.assertEqual(len(list(self.output().glob('*'))),10)
         subprocess.run(['sha256sum','--check','sha256sums'],cwd=self.output(),stdout=subprocess.DEVNULL,check=True)
 
-    def test_release_requires_both_devices_and_validates_each_role_pair(self):
-        layouts = {'xr1710g': 'legacy', 'w1701k': 'ubi'}
+    def test_release_requires_all_devices_and_validates_each_role_pair(self):
+        layouts = {'xr1710g': 'legacy', 'w1700k': 'ubi', 'w1701k': 'ubi'}
         common = 'kernel - 6.18~w1701kabi\nwrtix-agent - 1.0.0-r1\n'
         phy = 'kmod-phy-airoha-en8811h - 1.0.0-r1\n'
         self.pair()
@@ -249,10 +249,21 @@ class ReleaseTests(unittest.TestCase):
         artifact = next((self.inputs/'w1701k-ap').glob('*.json'))
         artifact.with_suffix('.tar.gz').unlink()
         self.artifact('ap', device='w1701k', manifest=common + phy)
+        with self.assertRaisesRegex(ValueError, 'every release device'):
+            self.assemble(layouts=layouts)
+        rtl = 'kmod-phy-realtek - 1.0\nrtl826x-firmware - 1.0\nrtl8261c-firmware - 1.0\n'
+        self.artifact('gateway', device='w1700k', manifest=common + rtl)
+        with self.assertRaisesRegex(ValueError, 'every release device'):
+            self.assemble(layouts=layouts)
+        self.artifact('ap', device='w1700k', manifest=common + rtl, audit_recovery=False)
+        with self.assertRaisesRegex(ValueError, 'boot recovery audit'):
+            self.assemble(layouts=layouts)
+        self.artifact('ap', device='w1700k', manifest=common + rtl)
         self.assemble(layouts=layouts)
         release = json.loads((self.output()/'release-pair.json').read_text())
         self.assertEqual(release['layouts'], layouts)
-        self.assertEqual(len(list(self.output().glob('*-sysupgrade.itb'))), 4)
+        self.assertEqual(len(list(self.output().glob('*-sysupgrade.itb'))), 6)
+        self.assertEqual(len((self.output()/'sha256sums').read_text().splitlines()), 25)
 
     def test_two_consistent_roles_still_fail_if_a_device_loses_a_common_package(self):
         self.pair()
