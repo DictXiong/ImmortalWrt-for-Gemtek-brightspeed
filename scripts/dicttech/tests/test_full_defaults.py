@@ -103,7 +103,8 @@ elif args[0]!='commit': sys.exit(5)
         for script in (defaults, self.root / 'bin/ubus'):
             script.write_text('#!/bin/sh\nuci set "test.called=1"\n')
             script.chmod(0o755)
-        for name, full in (('gemtek,xr1710g', True), ('gemtek,xr1710g-ubi', False), ('gemtek,w1701k-ubi', False)):
+        for name, full in (('gemtek,xr1710g', True), ('gemtek,xr1710g-ubi', False),
+                           ('gemtek,w1700k-ubi', False), ('gemtek,w1701k-ubi', False)):
             with self.subTest(board=name, full=full):
                 board.write_text(name + '\n')
                 if full:
@@ -213,6 +214,35 @@ elif args[0]!='commit': sys.exit(5)
                     self.assertEqual(state, {'network.lan.ports': f'{wan} {lan}', 'network.lan.proto': 'dhcp'})
                 else:
                     self.assertEqual(state, {'network.lan.ports': lan, 'network.wan.device': wan})
+
+    def test_failsafe_ports_match_the_recovery_boards(self):
+        helper = ROOT / 'package/system/procd/files/xr-failsafe-network.sh'
+        for board, ports in (('gemtek,xr1710g', 'wan lan2 lan3 lan4'),
+                             ('gemtek,w1700k-ubi', 'wan lan2 lan3 lan4'),
+                             ('gemtek,w1701k-ubi', 'lan1 lan2'),
+                             ('gemtek,xr1710g-ubi', '')):
+            with self.subTest(board=board):
+                result = subprocess.run(['/bin/sh', '-c',
+                                         'board_name() { echo "$board"; }; . "$1"; xr_failsafe_ports',
+                                         'sh', str(helper)], env={**os.environ, 'board': board},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0 if ports else 1)
+                self.assertEqual(result.stdout.strip(), ports)
+
+    def test_w1700k_profile_rejects_mixed_targets_and_other_layouts(self):
+        spec = importlib.util.spec_from_file_location('full_policy', ROOT / 'scripts/dicttech/check-build.py')
+        policy = importlib.util.module_from_spec(spec); spec.loader.exec_module(policy)
+        config = self.root / 'w1700k.config'
+        config.write_text((ROOT / 'configs/xr1710g-full.config').read_text().replace(
+            'DEVICE_gemtek_xr1710g=y', 'DEVICE_gemtek_w1700k-ubi=y'))
+        policy.config(config, 'ubi', device='w1700k')
+        with self.assertRaisesRegex(ValueError, 'Unsupported Full'):
+            policy.config(config, 'legacy', device='w1700k')
+        with self.assertRaisesRegex(ValueError, 'select only'):
+            policy.config(config, 'ubi', device='w1701k')
+        config.write_text(config.read_text() + '\nCONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1701k-ubi=y\n')
+        with self.assertRaisesRegex(ValueError, 'select only'):
+            policy.config(config, 'ubi', device='w1700k')
 
     def test_full_selection_has_routing_stack_and_no_personal_packages(self):
         spec=importlib.util.spec_from_file_location('full_policy', ROOT / 'scripts/dicttech/check-build.py')
