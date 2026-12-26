@@ -1,4 +1,4 @@
-# XR1710G and W1701K full edition
+# XR1710G, W1700K and W1701K full edition
 
 For AP installation, upgrades and recovery, see the [Full AP operation guide](xr1710g-ap-operations.en.md) or its [Chinese version](xr1710g-ap-operations.md).
 
@@ -6,7 +6,7 @@ The `full` edition combines hardware/driver fixes, LuCI improvements, commonly
 useful command-line tools, `wrtix-agent` and `wrtmesh`. Its `gateway` and `ap`
 build roles share source, drivers, pinned feeds and the wrtix version. The role
 sets the initial network configuration. Both roles include boot recovery on
-XR1710G Legacy and W1701K UBI 2.0. No owner public keys, shared password,
+XR1710G Legacy, W1700K UBI 2.0 and W1701K UBI 2.0. No owner public keys, shared password,
 custom maintenance subnet, personal AP policy or MAC allocator is included. The Full-only `xr1710g-cli` package provides
 an offline ys zsh prompt, One Dark Vim theme and tmux defaults. Interactive root
 terminals enter zsh; the account shell remains `/bin/ash`, so remote commands,
@@ -83,7 +83,7 @@ itself has no such defaults. See [configuration ownership](dicttech-config-forma
 ## LuCI themes
 
 Full installs the [MaoFan fork](https://github.com/DictXiong/luci-theme-maofan)
-and Glass in both roles on both boards. On first boot, the theme packages
+and Glass in both roles on all three boards. On first boot, the theme packages
 register their entries. Full selects MaoFan if no installed theme is selected.
 A configuration-preserving upgrade keeps Glass or another installed theme
 and the existing LuCI language. Change either under **System → System →
@@ -284,11 +284,15 @@ WRTMESH_SOURCE=/absolute/path/to/clean/wrtmesh \
 Select `--role ap` for the bridged DHCP-client default. Role and partition layout
 are independent choices. Use `ubi` only for hardware already using that
 bootloader/partition layout.
+For the W1700K, select `--device w1700k --layout ubi`. Gateway uses the
+10 GbE WAN port as its uplink. LAN2 (10 GbE), LAN3 and LAN4 (1 GbE) form
+the LAN. AP bridges all four ports. The vendor bootloader and separate
+chainloader occupy the first 7 MiB. Use the W1700K image for this layout.
 For the Gemtek W1701K with its vendor bootloader and separate chainloader
 partition, select `--device w1701k --layout ubi` with either role. This selects
 the board target and image layout while using the same locked feeds and LuCI
 defaults. Gateway uses `lan1` as WAN and `lan2` as LAN. AP bridges both ports.
-Full Gateway and AP images on XR1710G Legacy and W1701K UBI 2.0 support boot
+Full Gateway and AP images on XR1710G Legacy, W1700K UBI 2.0 and W1701K UBI 2.0 support boot
 recovery through LuCI with the matching second-stage U-Boot and state volume.
 The command leaves the partition layout and bootloader in place. The build pins
 all feeds and rejects a root `files/` overlay. Commit the source before building

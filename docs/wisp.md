@@ -2,7 +2,7 @@
 
 [English](wisp.en.md)
 
-XR1710G 和 W1701K 使用相同的 Full Gateway 功能。上游 Wi-Fi 是一个路由出口，主网、访客网、有线 LAN 各自沿用原有的地址、DHCP、DNS 和防火墙规则。AP 角色没有 WAN，页面和服务在该角色下不启用。
+XR1710G、W1700K 和 W1701K 使用相同的 Full Gateway 功能。上游 Wi-Fi 是一个路由出口，主网、访客网、有线 LAN 各自沿用原有的地址、DHCP、DNS 和防火墙规则。AP 角色没有 WAN，页面和服务在该角色下不启用。
 
 ## 到达酒店后
 

@@ -1,4 +1,4 @@
-# ImmortalWrt for XR1710G and W1701K
+# ImmortalWrt for XR1710G, W1700K and W1701K
 
 [![构建](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/actions/workflows/xr1710g-release.yml/badge.svg?branch=master)](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/actions/workflows/xr1710g-release.yml)
 [![最新发布](https://img.shields.io/github/v/release/DictXiong/ImmortalWrt-for-Gemtek-brightspeed?sort=date)](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest)
@@ -8,12 +8,13 @@
 [![License](https://img.shields.io/badge/license-GPL--2.0--only-green)](COPYING)
 [English](README.en.md)
 
-面向 Gemtek XR1710G 和 Quantum Fiber W1701K 的三频 Wi-Fi 7 固件。两款机型都提供 [Full Gateway 和 Full AP](docs/xr1710g-full.md) 镜像，内置 LuCI、Airoha 管理页，以及 zsh、Vim 和 tmux。
+面向 Gemtek XR1710G、W1700K 和 W1701K 的三频 Wi-Fi 7 固件。三款机型均可构建 [Full Gateway 和 Full AP](docs/xr1710g-full.md) 镜像，内置 LuCI、Airoha 管理页，以及 zsh、Vim 和 tmux。
 
 [**下载固件**](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest) · [首次安装](docs/xr1710g-ap-operations.md#首次安装) · [保留配置升级](docs/xr1710g-ap-operations.md#保留配置升级) · [无线上联](docs/wisp.md)
 
 ## 本仓在[上游](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed)基础上加入的功能
 
+- **W1700K** 使用 UBI 2.0 布局，配备两个万兆口和两个千兆口。
 - 新增 **W1701K** 支持，适配 UBI 2.0 分区布局、两个 EN8811H 网口和三频无线。
 - 全新安装默认使用 [**MaoFan（猫点饭）**](https://github.com/DictXiong/luci-theme-maofan) 主题。仪表盘的客户端列表同时显示信号强度、上下行协商速率和实时速率。
 - 集成 [**wrtmesh**](https://github.com/DictXiong/wrtmesh)，支持有线回程下的多 AP 漫游。启用后可在仪表盘查看 Mesh 拓扑和各节点的无线客户端。
@@ -39,7 +40,7 @@
 
 ## 选择固件
 
-本版支持 XR1710G 的 Legacy 分区布局和 W1701K 的 UBI 2.0 分区布局。**已迁移到全盘 UBI 的 XR1710G 请勿刷入 Legacy 镜像。**
+默认构建 XR1710G Legacy、W1700K UBI 2.0 和 W1701K UBI 2.0。请核对发布附件中的实际机型，三款镜像不能互刷。**已迁移到全盘 UBI 的 XR1710G 请勿刷入 Legacy 镜像。**
 
 在[最新发布](https://github.com/DictXiong/ImmortalWrt-for-Gemtek-brightspeed/releases/latest)中下载文件名包含下表对应标识、以 `-sysupgrade.itb` 结尾的镜像。刷机前请核对 `sha256sums` 并备份配置。
 
@@ -47,18 +48,20 @@
 | --- | --- |
 | XR1710G 网关 | `xr1710g-gateway-legacy` |
 | XR1710G AP | `xr1710g-ap-legacy` |
+| W1700K 网关 | `w1700k-gateway-ubi` |
+| W1700K AP | `w1700k-ap-ubi` |
 | W1701K 网关 | `w1701k-gateway-ubi` |
 | W1701K AP | `w1701k-ap-ubi` |
 
 ## 首次安装与登录
 
-从原厂系统刷入时，请先备份关键分区。按 [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md) 或 [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261212/docs/flashing-xr1710g.md#w1701k) 的串口指南安装二级 U-Boot，再参照[首次安装说明](docs/xr1710g-ap-operations.md#首次安装)刷入固件。
+从原厂系统刷入时，请先备份关键分区。按 [XR1710G](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261226/docs/flashing-xr1710g.md)、[W1700K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261226/docs/flashing-xr1710g.md#w1700k) 或 [W1701K](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/blob/20261226/docs/flashing-xr1710g.md#w1701k) 的串口指南安装二级 U-Boot，再参照[首次安装说明](docs/xr1710g-ap-operations.md#首次安装)刷入固件。
 
 全新安装或恢复出厂设置后，无线和漫游默认关闭。请用网线接入可信网络。
 
 | 角色 | 接线与管理地址 |
 | --- | --- |
-| **网关** | WAN 通过 DHCP 获取地址。网关提供 DHCP 和 IPv4 NAT，LAN 管理地址为 `192.168.1.1`。W1701K 左口为 WAN，右侧黄色口为 LAN。 |
+| **网关** | WAN 通过 DHCP 获取地址。网关提供 DHCP 和 IPv4 NAT，LAN 管理地址为 `192.168.1.1`。W1700K 的 WAN 和 LAN2 为万兆口，LAN3 和 LAN4 为千兆口。W1701K 左口为 WAN，右侧黄色口为 LAN。 |
 | **接入点（AP）** | 所有网口桥接，任选一口连接上游路由器，在上游 DHCP 租约表中查找管理地址。AP 不提供 DHCP 服务，也不发送 IPv6 RA。 |
 
 两种角色的初始账号均为 `root`，密码为空，LAN 侧 SSH 端口为 `22`。首次登录后请立即设置密码，再按所在地区设置无线国家代码和加密方式，启用 Wi-Fi。
@@ -70,13 +73,13 @@
 - **手动安装的 APK** 可能需要重装，尤其是内核模块。请使用同一版本、机型和角色的配套包。
 - **启动容错**需要兼容的二级 U-Boot、原始 Full 镜像和有效的 `xr_boot_state` 状态卷。在 LuCI「系统 → 重启」中可查看状态，条件满足时可选择「重启到 U-Boot」。各阶段的接入地址见[日常维护与恢复](docs/xr1710g-ap-operations.md#日常维护与恢复)。通过网页恢复重建系统会清除配置。
 
-推荐使用同机型的[二级 U-Boot 20261212](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261212)。已有兼容引导器的设备可单独升级固件。W1701K 从该版起支持分级启动容错，旧版 20261128 的网页恢复会拒绝带容错标记的镜像。
+推荐使用同机型的[二级 U-Boot 20261226](https://github.com/DictXiong/Gemtek-brightspeed-chainloader/releases/tag/20261226)。已有兼容引导器的设备可单独升级固件。W1701K 从 20261212 起支持分级启动容错，旧版 20261128 的网页恢复会拒绝带容错标记的镜像。
 
 ## 构建与发布
 
-[构建工作流](.github/workflows/xr1710g-release.yml)从 `master` 的同一提交和固定的依赖版本生成四份镜像。正式版标签采用北京时间的发布日期 `YYYYMMDD`。LuCI「状态 → 概览」和 `/etc/openwrt_release` 显示固件版本和提交短哈希。每版同时提供配套 APK、源码归档和构建清单。
+[构建工作流](.github/workflows/xr1710g-release.yml)从 `master` 的同一提交和固定的依赖版本生成六份镜像。正式版标签采用北京时间的发布日期 `YYYYMMDD`。LuCI「状态 → 概览」和 `/etc/openwrt_release` 显示固件版本和提交短哈希。每版同时提供配套 APK、源码归档和构建清单。
 
-自行编译 W1701K 时，在 `make menuconfig` 的 Airoha AN7581 子目标下选择 **Gemtek W1701K (UBI)**，或设置 `CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1701k-ubi=y` 后运行 `make defconfig`。该目标保留原厂一级引导。详见[本地构建与发布流程](docs/xr1710g-releases.md)和[固件组件与默认配置](docs/xr1710g-full.md)。
+自行编译 W1700K 可用 `python3 scripts/dicttech/build-local.py --variant w1700k-ap` 或将角色改为 `w1700k-gateway`。自行编译 W1701K 时，在 `make menuconfig` 的 Airoha AN7581 子目标下选择 **Gemtek W1701K (UBI)**，或设置 `CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1701k-ubi=y` 后运行 `make defconfig`。该目标保留原厂一级引导。详见[本地构建与发布流程](docs/xr1710g-releases.md)和[固件组件与默认配置](docs/xr1710g-full.md)。
 
 ## 上游与致谢
 

@@ -227,7 +227,7 @@ jobs:
         with:
           pattern: immortalwrt-*-${{ needs.plan.outputs.version }}-${{ needs.plan.outputs.full_commit }}
           path: ${{ runner.temp }}/edition-artifacts
-      - name: Verify both devices and both roles against the pinned source
+      - name: Verify all devices and both roles against the pinned source
         env:
           XR1710G_LAYOUT: ${{ inputs.layout || 'legacy' }}
         run: |

@@ -20,28 +20,30 @@ ordinary `sysupgrade -T` check without forcing compatibility.
 
 | Profile | Raw NAND partitions |
 | --- | --- |
-| legacy | bootloader 0–2 MiB (RO); uenv 2–4 MiB; dsd 4–6 MiB; chainloader 6–7 MiB (RO); ubi 7–446 MiB; reserved_bmt 446–512 MiB (RO) |
-| ubi | bl2 0–128 KiB (RO); ubi from 128 KiB to the physical NAND end |
+| XR1710G legacy | bootloader 0–2 MiB (RO); uenv 2–4 MiB; dsd 4–6 MiB; chainloader 6–7 MiB (RO); ubi 7–446 MiB; reserved_bmt 446–512 MiB (RO) |
+| W1700K / W1701K ubi | vendor 0–6 MiB (RO), chainloader 6–7 MiB (RO), ubi 7–446 MiB, reserved_bmt 446–512 MiB (RO) |
+| XR1710G ubi | bl2 0–128 KiB (RO); ubi from 128 KiB to the physical NAND end |
 
 The gate verifies:
 
 - OpenWrt fwtool metadata CRC, compatibility version, board and supported-device
   list. The XR1710G layouts are `gemtek,xr1710g`/1.0 and
-  `gemtek,xr1710g-ubi`/2.0. W1701K uses `gemtek,w1701k-ubi`/2.0 and its own
-  partition and calibration checks. The Full build always supplies `--role`
+  `gemtek,xr1710g-ubi`/2.0. W1700K and W1701K require their own board IDs
+  (`gemtek,w1700k-ubi` and `gemtek,w1701k-ubi`) at compatibility version 2.0.
+  Both use the same vendor partition layout and repacked factory data. The Full build always supplies `--role`
   and requires `firmware_variant` to match (`ap` for AP and `router` for gateway).
 - Every FIT image payload hash, including external payload positions, and the
   default kernel, rootfs and DTB references.
 - The actual DTB's primary compatible, exact partition offsets/sizes/read-only
   flags and `chosen/rootdisk` reference to the selected UBI's `fit` volume.
-- The factory EEPROM/MAC offsets: legacy uses its repacked calibration volume;
+- The factory EEPROM/MAC offsets: XR1710G Legacy, W1700K and W1701K use repacked calibration data, while
   the OpenWrt U-Boot layout uses the complete DSD format. They are not
   interchangeable.
 - Current Full images select `airoha,an7581-i2c` and enable the NCT7802
   monitor at `0x2e`. Older images with `mediatek,mt7621-i2c` can still be
   inspected without a role. Fan feedback and driver probing require hardware.
 - Both GDM ports must reference the correct factory MAC cells and copper
-  SerDes. W1701K uses the shared `pon_pcs` for its second 2.5G copper port.
+  SerDes. W1700K uses USXGMII for WAN and LAN2. W1701K uses the shared `pon_pcs` for its second 2.5G copper port.
   The optical MAC and PON data and compatibility paths must stay off.
 - The compiled AN7581 DT has no retired CPU DVFS provider, direct-PLL flag or
   CPU OPP binding. The Full package/rootfs checks also reject `cpufreq` and its

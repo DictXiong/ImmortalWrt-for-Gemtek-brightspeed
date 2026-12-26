@@ -1,10 +1,10 @@
-# XR1710G 与 W1701K Full 固件发布
+# XR1710G、W1700K 与 W1701K Full 固件发布
 
 当前仅维护 Full 固件，后续开发主线为 `master`。上游更新及通用修复合入 `master`；`dicttech/xr1710g-ap` 维护分支、已提交 PR 的分支、历史 Fixes 分支和已有发布保持原样。Fixes 不再新增构建或发布，重现历史产物时使用对应旧标签的工具。
 
 ## 固定输入与角色
 
-每个 Release 从同一个固定 Full 提交为 XR1710G 和 W1701K 各构建两种默认角色。
+每个 Release 从同一个固定 Full 提交为 XR1710G、W1700K 和 W1701K 各构建两种默认角色。
 
 | 角色 | 初始网络 |
 | --- | --- |
@@ -13,7 +13,7 @@
 
 成品的 fwtool 元数据 `firmware_variant` 对应初始角色，`gateway` 写入 `router`，`ap` 写入 `ap`。构建时核对镜像标记、根文件系统默认角色和实际软件包清单，配对时再次核对审计记录。文件名仍使用 `gateway` 和 `ap`。
 
-正式版采用 XR1710G `legacy` 和 W1701K `ubi`。手动构建可以为 XR1710G 选择 `ubi`。分区布局必须匹配设备现状。升级保留 U-Boot、分区布局、校准数据和既有网络设置。默认角色适用于清空配置后的首次启动。
+正式版采用 XR1710G `legacy`，W1700K 和 W1701K 均采用各自的 `ubi` 目标。手动构建可以为 XR1710G 选择 `ubi`。分区布局必须匹配设备现状。升级保留 U-Boot、分区布局、校准数据和既有网络设置。默认角色适用于清空配置后的首次启动。
 
 `configs/xr1710g-release.json` 使用 schema 3，保存 `version` 与固定的 `upstream_base`。当前干净提交同时是发布控制器和两种角色的唯一源码；控制器校验上游基线已合入，拒绝脏源码及 `files/` overlay。正式版本与标签均使用北京时间的八位发布日期 `YYYYMMDD`。固件显示名还带源码短哈希。历史发布保留原有标签和附件名。
 
@@ -26,21 +26,21 @@
 在固件仓库中运行 `scripts/dicttech/build-local.py`。脚本只读取指定提交（默认 `HEAD`），不会编入未提交的修改。构建前确认本机有可信的 Linux x86-64 构建镜像和对应的依赖仓库。默认使用同级 `wrtix`、`wrtmesh`，也可设置 `WRTIX_SOURCE`、`WRTMESH_SOURCE`，两个仓库中都要有锁定提交。
 
 ```sh
-# 四套固件，首次允许取回缺失的固定 feed 和源码包
+# 六套固件，首次允许取回缺失的固定 feed 和源码包
 python3 scripts/dicttech/build-local.py
 
 # 源码包和 feed 齐全后可禁网，单独构建指定机型和角色
-python3 scripts/dicttech/build-local.py --offline --variant xr1710g-ap --jobs 14
+python3 scripts/dicttech/build-local.py --offline --variant w1700k-ap --jobs 14
 
 # 指定已提交版本，最多同时编译两套，每套 10 个任务
 python3 scripts/dicttech/build-local.py --revision HEAD --parallel 2 --jobs 10
 ```
 
 - 宿主机需要 Python 3.11+（含 `tarfile.data_filter`）、Git、curl、GNU tar、zstd、sha256sum 和本机 Docker。默认镜像名为 `xr1710g-build-env:20261030`，可用 `--image` 指定本机镜像。镜像内使用 root 和 Bash，需具备 Ubuntu 24.04 构建依赖，见 [Actions 的 Install build tools](../.github/workflows/xr1710g-release.yml)。脚本不自动拉取镜像。只对受信任的提交运行。
-- 默认缓存根目录为 `/cache/xr1710g/local-build`，可用 `--cache` 指向源码树外专用的 0700 目录。一个目录同时只允许一轮编译。首次工具链构建用 `--tool-jobs 18`，默认四套并发、每套 `--jobs 7`。根据可用 CPU、内存及磁盘调整并发。容器内固定工作目录为 `/build/source`。
-- `feeds/` 保存固定 Git 对象，`downloads/` 保存下载文件。`llvm/` 按 SHA-256 缓存预编译包。`toolchains/` 只打包独立引导构建安装到 `staging_dir/host` 和 `staging_dir/toolchain-*` 的主机工具、交叉编译器和库。源码构建的 LLVM 随工具链缓存，使用预编译包时则独立安装并将其哈希计入缓存键。镜像 ID、编译脚本与工具源码、生成 Linux 头文件所需的内核版本和通用补丁、有效配置参与缓存键。仅忽略版本标识、角色、设备和两块板的 PHY 选择差异。缓存命中时校验输入和归档 SHA-256，恢复对应源码时间戳，试编 BPF 和 AArch64 程序。缓存损坏会终止本轮，可另选空缓存目录重建。
-- 各变体分别使用 `release.py prepare` 和 `build`，独立生成签名密钥、内核、目标软件包和镜像。每套只使用其对应的 APK。完整四套还会执行 `assemble` 和校验清单复核。该入口不执行额外的 CI 浏览器、网络源码和 QEMU 回归，也不会刷机、上传或发布。
-- 每轮输出在 `runs/<运行 ID>/`。查看 `run.json`、`times.jsonl` 和 `logs/` 核对输入、各阶段时间及错误。单套产物在 `artifacts/<机型>-<角色>/`，四套汇总在 `pair/`。成功时清理临时源码、编译目录和签名私钥。失败保留 `work/` 供排查，该目录可能含私钥，不要复制到公开位置。
+- 默认缓存根目录为 `/cache/xr1710g/local-build`，可用 `--cache` 指向源码树外专用的 0700 目录。一个目录同时只允许一轮编译。首次工具链构建用 `--tool-jobs 18`，默认最多四套并发、每套 `--jobs 7`。根据可用 CPU、内存及磁盘调整并发。容器内固定工作目录为 `/build/source`。
+- `feeds/` 保存固定 Git 对象，`downloads/` 保存下载文件。`llvm/` 按 SHA-256 缓存预编译包。`toolchains/` 只打包独立引导构建安装到 `staging_dir/host` 和 `staging_dir/toolchain-*` 的主机工具、交叉编译器和库。源码构建的 LLVM 随工具链缓存，使用预编译包时则独立安装并将其哈希计入缓存键。镜像 ID、编译脚本与工具源码、生成 Linux 头文件所需的内核版本和通用补丁、有效配置参与缓存键。仅忽略版本标识、角色、设备和三款机型的 PHY 选择差异。缓存命中时校验输入和归档 SHA-256，恢复对应源码时间戳，试编 BPF 和 AArch64 程序。缓存损坏会终止本轮，可另选空缓存目录重建。
+- 各变体分别使用 `release.py prepare` 和 `build`，独立生成签名密钥、内核、目标软件包和镜像。每套只使用其对应的 APK。完整六套还会执行 `assemble` 和校验清单复核。该入口不执行额外的 CI 浏览器、网络源码和 QEMU 回归，也不会刷机、上传或发布。
+- 每轮输出在 `runs/<运行 ID>/`。查看 `run.json`、`times.jsonl` 和 `logs/` 核对输入、各阶段时间及错误。单套产物在 `artifacts/<机型>-<角色>/`，六套汇总在 `pair/`，其中 `sha256sums` 应有 25 项（每套 4 项及一份 `release-pair.json`）。成功时清理临时源码、编译目录和签名私钥。失败保留 `work/` 供排查，该目录可能含私钥，不要复制到公开位置。
 
 ### LLVM 预编译工具包
 
@@ -52,7 +52,7 @@ Linux x86-64 的日常固件 CI 和本地 Docker 构建共用 [LLVM 锁定文件
 | `prebuilt` | 要求匹配的预编译包。离线时也必须已缓存。 |
 | `source` | 不下载工具包，使用 OpenWrt 源码路径。仍可命中本地相同输入的源码工具链缓存。 |
 
-下载失败、摘要不符、解压路径异常或 BPF 试编失败都终止本次构建。检查原因后可显式选 `source`。在新的构建目录运行底层 `release.py prepare` / `build` 默认仍从源码构建。预编译包通过原生 `llvm-bpf/.llvm-version` 参与 `make defconfig`，不修改目标软件包或驱动开关。构建检查 LLVM 选择、文件及 eBPF 生成流程，配套归档的 `audit/*.llvm.audit.json` 记录实际来源。含锁定文件的提交在配对时要求四套审计齐全、来源一致，并核对预编译包与该提交的锁定文件完全一致。
+下载失败、摘要不符、解压路径异常或 BPF 试编失败都终止本次构建。检查原因后可显式选 `source`。在新的构建目录运行底层 `release.py prepare` / `build` 默认仍从源码构建。预编译包通过原生 `llvm-bpf/.llvm-version` 参与 `make defconfig`，不修改目标软件包或驱动开关。构建检查 LLVM 选择、文件及 eBPF 生成流程，配套归档的 `audit/*.llvm.audit.json` 记录实际来源。含锁定文件的提交在配对时要求六套审计齐全、来源一致，并核对预编译包与该提交的锁定文件完全一致。
 
 #### 升级 LLVM
 
@@ -74,7 +74,7 @@ jq -e --arg repo "$repo" --arg tag "$tag" --arg sha "$sha" \
 cp "$dir/llvm-bpf.json" configs/llvm-bpf.json
 ```
 
-将锁定文件纳入待验证的提交，再验证 `--llvm prebuilt` 与源码构建路径。工具包是构建主机用的程序，固件发布仍按下文的四套配对和日期标签流程执行。
+将锁定文件纳入待验证的提交，再验证 `--llvm prebuilt` 与源码构建路径。工具包是构建主机用的程序，固件发布仍按下文的六套配对和日期标签流程执行。
 
 ### 逐套构建与配对
 
@@ -82,7 +82,7 @@ cp "$dir/llvm-bpf.json" configs/llvm-bpf.json
 
 ```sh
 python3 scripts/dicttech/release.py plan
-for device in xr1710g w1701k; do
+for device in xr1710g w1700k w1701k; do
   for role in gateway ap; do
     directory="/tmp/gemtek-release-$device-$role"
     python3 scripts/dicttech/release.py prepare --device "$device" --role "$role" \
@@ -94,7 +94,7 @@ done
 
 每个角色使用独立构建目录。签名私钥由各自构建环境持有。`build --prepare-only` 只安装 feed 并生成配置，不编译镜像。Kconfig 循环依赖会使准备失败；并行编译失败时串行重试并保留错误。完成后检查 FIT／分区布局、rootfs、模块 ABI、APK 签名及软件包清单。
 
-将四个构建的 `public/` 放在同一个输入目录下汇总。
+将六个构建的 `public/` 放在同一个输入目录下汇总。
 
 ```sh
 python3 scripts/dicttech/release.py assemble --inputs /path/to/role-artifacts \
@@ -103,15 +103,15 @@ python3 scripts/dicttech/release.py notes --pair /tmp/xr-release-pair/release-pa
   --output /tmp/xr-release-notes.md
 ```
 
-汇总要求两个机型的两种角色全部齐全，四份产物使用相同源码、锁定 feed 和 wrtix／wrtmesh 输入。同一机型的两种角色使用相同布局、软件包清单和版本，构建配置仅允许角色开关不同。汇总检查各镜像的板型、分区布局、实际角色、校验值和归档成员。若给 XR1710G 构建了 UBI 版，汇总时指定 `--xr1710g-layout ubi`。
+汇总要求三个机型的两种角色全部齐全，六份产物使用相同源码、锁定 feed 和 wrtix／wrtmesh 输入。同一机型的两种角色使用相同布局、软件包清单和版本，构建配置仅允许角色开关不同。同一角色的跨机型清单仅允许 PHY 软件包和内核 ABI 标识存在差异。汇总时检查各镜像的板型、分区布局、实际角色、校验值和归档成员。若给 XR1710G 构建了 UBI 版，汇总时指定 `--xr1710g-layout ubi`。
 
 附件前缀为 `immortalwrt-{device}-{role}-{layout}-{YYYYMMDD}-{commit}`。各组合提供 ITB、配套固件／APK 归档、精确源码及来源 JSON。`source.json` 和 `release-pair.json` 使用 schema 6，记录 `device`、`role`、分区布局和固定构建输入。镜像、软件包和内核模块按机型及构建配套使用。GitHub 自动源码包对应主标签。
 
 ## CI 与发布
 
-**Build ImmortalWrt for XR1710G and W1701K**（`xr1710g-release.yml`）固定一次源码提交，在四个隔离 job 中按机型和角色构建。所有产物通过检查后才汇总 Release 附件。源码、ARM 程序和浏览器检查均由此工作流完成。
+**Build ImmortalWrt for XR1710G, W1700K and W1701K**（`xr1710g-release.yml`）固定一次源码提交，在六个隔离 job 中按机型和角色构建。所有产物通过检查后才汇总 Release 附件。源码、ARM 程序和浏览器检查均由此工作流完成。
 
-推送 `master` 会构建两机型的四份候选。手动运行可选择 XR1710G 布局，新推送不会取消显式调度的发布。正式发布使用 `master` 上经验证的同一个提交创建日期标签。`release_tag` 留空只生成候选，填写日期可为当前远端 `master` 生成包含四份固件的草稿。重新构建的附件应按自身哈希另做验收。
+推送 `master` 会构建三机型的六份候选。手动运行可选择 XR1710G 布局，新推送不会取消显式调度的发布。正式发布使用 `master` 上经验证的同一个提交创建日期标签。`release_tag` 留空只生成候选，填写日期可为当前远端 `master` 生成包含六份固件的草稿。重新构建的附件应按自身哈希另做验收。
 
 自动创建草稿需要仓库 Secret `RELEASE_TOKEN`，具有本仓库的 Contents／Workflows 写权限；不使用默认 `GITHUB_TOKEN` 代替。无需创建草稿时保持标签为空。此设置不影响无发布权限的候选构建。
 
