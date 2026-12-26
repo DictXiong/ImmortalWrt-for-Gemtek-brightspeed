@@ -20,18 +20,18 @@ while (($#)); do
   --prepare-only) prepare_only=1; shift;;
   --reuse-feeds) reuse_feeds=1; shift;;
   --allow-dirty) allow_dirty=1; shift;;
-  *) echo 'usage: build-full.sh [--device xr1710g|w1701k] [--role gateway|ap] [--layout legacy|ubi] [--jobs N] [--prepare-only] [--reuse-feeds] [--allow-dirty]' >&2; exit 2;;
+  *) echo 'usage: build-full.sh [--device xr1710g|w1700k|w1701k] [--role gateway|ap] [--layout legacy|ubi] [--jobs N] [--prepare-only] [--reuse-feeds] [--allow-dirty]' >&2; exit 2;;
  esac
 done
 [[ $role == gateway || $role == ap ]] || { echo "Unknown network role" >&2; exit 2; }
 case "$device" in
   xr1710g) layout=${layout:-legacy};;
-  w1701k) layout=${layout:-ubi};;
+  w1700k|w1701k) layout=${layout:-ubi};;
   *) echo 'Unknown device' >&2; exit 2;;
 esac
 case "$device:$layout" in
   xr1710g:legacy) profile=gemtek_xr1710g;;
-  xr1710g:ubi|w1701k:ubi) profile=gemtek_$device-ubi;;
+  xr1710g:ubi|w1700k:ubi|w1701k:ubi) profile=gemtek_$device-ubi;;
   *) echo 'Unsupported device and layout' >&2; exit 2;;
 esac
 version_dist="ImmortalWrt for ${device^^}"

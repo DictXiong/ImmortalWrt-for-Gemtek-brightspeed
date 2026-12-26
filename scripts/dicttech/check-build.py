@@ -123,7 +123,7 @@ def config(path, layout, *, generated=False, device='xr1710g'):
         'CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES', 'CONFIG_DWARVES',
     )):
         raise ValueError('Generated Full config is missing module BTF or dwarves')
-    if (device, layout) not in {('xr1710g', 'legacy'), ('xr1710g', 'ubi'), ('w1701k', 'ubi')}:
+    if (device, layout) not in {('xr1710g', 'legacy'), ('xr1710g', 'ubi'), ('w1700k', 'ubi'), ('w1701k', 'ubi')}:
         raise ValueError('Unsupported Full device and layout')
     expected = 'CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_' + device + ('-ubi' if layout == 'ubi' else '')
     selected = {key for key, value in values.items()
@@ -138,7 +138,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--feeds-only', action='store_true')
     parser.add_argument('--config', type=Path, default=ROOT / '.config')
-    parser.add_argument('--device', choices=['xr1710g', 'w1701k'], default='xr1710g')
+    parser.add_argument('--device', choices=['xr1710g', 'w1700k', 'w1701k'], default='xr1710g')
     parser.add_argument('--layout', choices=['legacy', 'ubi'], default='legacy')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()

@@ -133,7 +133,7 @@ PARTITIONS = {
                ('dsd', 0x400000, 0x200000, False), ('chainloader', 0x600000, 0x100000, True),
                ('ubi', 0x700000, 0x1b700000, False), ('reserved_bmt', 0x1be00000, 0x4200000, True)],
     'ubi': [('bl2', 0, 0x20000, True), ('ubi', 0x20000, 0, False)],
-    'w1701k-ubi': [('vendor', 0, 0x600000, True), ('chainloader', 0x600000, 0x100000, True),
+    'vendor': [('vendor', 0, 0x600000, True), ('chainloader', 0x600000, 0x100000, True),
                   ('ubi', 0x700000, 0x1b700000, False), ('reserved_bmt', 0x1be00000, 0x4200000, True)],
 }
 
@@ -181,7 +181,7 @@ def check_ethernet(nodes, factory_cells, device, partition_layout):
 def check_tree(blob, layout, *, device='xr1710g', current=False):
     _, nodes = fdt(blob)
     expected_board = 'gemtek,' + device + ('-ubi' if layout == 'ubi' else '')
-    partition_layout = 'w1701k-ubi' if device == 'w1701k' else layout
+    partition_layout = 'vendor' if device in ('w1700k', 'w1701k') else layout
     compatible = strings(nodes['/'].get('compatible', b''))
     require(compatible and compatible[0] == expected_board, 'DT primary board does not match the selected layout')
     require(all(not name.startswith('gemtek,') for name in compatible[1:]), 'DT mixes Gemtek board aliases')
@@ -236,14 +236,14 @@ def check_tree(blob, layout, *, device='xr1710g', current=False):
                 for path in ('/', '/soc', i2c, monitors[0])),
             'I2C0 NCT7802 monitor or its controller is disabled')
     return {'compatible': compatible, 'partitions': [{'name': name, 'offset': offset, 'size': size, 'read_only': ro}
-            for name, offset, size, ro in actual], 'rootdisk_volume': 'fit', 'factory_cell_format': partition_layout,
+            for name, offset, size, ro in actual], 'rootdisk_volume': 'fit', 'factory_cell_format': expected_board.split(',')[1] if partition_layout == 'vendor' else layout,
             'i2c_hwmon': {'controller': i2c, 'compatible': binding[0],
                           'monitor': monitors[0], 'address': 0x2e},
             'cpu_dvfs_provider': False, 'dtb_sha256': hashlib.sha256(blob).hexdigest()}
 
 
 def check_image(blob, layout, rootfs_sink=None, *, device='xr1710g', role=None):
-    require((device, layout) in {('xr1710g', 'legacy'), ('xr1710g', 'ubi'), ('w1701k', 'ubi')},
+    require((device, layout) in {('xr1710g', 'legacy'), ('xr1710g', 'ubi'), ('w1700k', 'ubi'), ('w1701k', 'ubi')},
             'Unsupported Full device and layout')
     metadata, payload_end, signatures = firmware_metadata(blob)
     expected_board = 'gemtek,' + device + ('-ubi' if layout == 'ubi' else '')
@@ -270,7 +270,7 @@ def check_image(blob, layout, rootfs_sink=None, *, device='xr1710g', role=None):
         variants = {'ap': 'ap', 'gateway': 'router'}
         require(role in variants and metadata.get('firmware_variant') == variants[role],
                 'metadata firmware_variant does not match the selected role')
-        supported = (device, layout) in {('xr1710g', 'legacy'), ('w1701k', 'ubi')}
+        supported = (device, layout) in {('xr1710g', 'legacy'), ('w1700k', 'ubi'), ('w1701k', 'ubi')}
         require(recovery == supported,
                 'FIT boot recovery support differs from the device and layout policy')
     selected_fdt = string(configuration['fdt'])
@@ -368,7 +368,7 @@ def check_modules(rootfs, kernel_release=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, required=True)
-    parser.add_argument('--device', choices=['xr1710g', 'w1701k'], default='xr1710g')
+    parser.add_argument('--device', choices=['xr1710g', 'w1700k', 'w1701k'], default='xr1710g')
     parser.add_argument('--layout', choices=['legacy', 'ubi'], required=True)
     parser.add_argument('--role', choices=['ap', 'gateway'], help='verify the firmware variant and the FIT and rootfs boot recovery policy')
     parser.add_argument('--rootfs', type=Path, help='optional assembled rootfs for ELF module consistency checks')
