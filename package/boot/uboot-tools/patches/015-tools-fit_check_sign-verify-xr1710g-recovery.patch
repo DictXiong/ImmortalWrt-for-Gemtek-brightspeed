@@ -1,6 +1,6 @@
 --- a/tools/fit_check_sign.c
 +++ b/tools/fit_check_sign.c
-@@ -21,14 +21,96 @@
+@@ -21,14 +21,97 @@
  #include "mkimage.h"
  #include "fit_common.h"
  #include <image.h>
@@ -78,7 +78,8 @@
 +	if (!dtb || fdt_check_full(dtb, dtb_size))
 +		return EXIT_FAILURE;
 +	compatible = fdt_stringlist_get(dtb, 0, "compatible", 0, NULL);
-+	if ((!compatible || strcmp(compatible, "gemtek,w1701k-ubi")) &&
++	if ((!compatible || (strcmp(compatible, "gemtek,w1700k-ubi") &&
++			    strcmp(compatible, "gemtek,w1701k-ubi"))) &&
 +	    (fdt_node_check_compatible(dtb, 0, "gemtek,xr1710g") ||
 +	     !fdt_node_check_compatible(dtb, 0, "gemtek,xr1710g-ubi")))
 +		return EXIT_FAILURE;
@@ -99,7 +100,7 @@
  		cmdname);
  	exit(EXIT_FAILURE);
  }
-@@ -46,11 +128,12 @@
+@@ -46,11 +129,12 @@
  	char cmdname[256];
  	int ret;
  	void *key_blob = NULL;
@@ -113,7 +114,7 @@
  		switch (c) {
  		case 'f':
  			fdtfile = optarg;
-@@ -60,6 +143,9 @@
+@@ -60,6 +144,9 @@
  			break;
  		case 'c':
  			config_name = optarg;
@@ -123,7 +124,7 @@
  			break;
  		default:
  			usage(cmdname);
-@@ -79,6 +165,12 @@
+@@ -79,6 +166,12 @@
  		if (kfd < 0)
  			return EXIT_FAILURE;
  	}
@@ -136,7 +137,7 @@
  	image_set_host_blob(key_blob);
  	ret = fit_check_sign(fit_blob, key_blob, config_name);
  	if (!ret) {
-@@ -89,6 +181,7 @@
+@@ -89,6 +182,7 @@
  		fprintf(stderr, "Signature check bad (error %d)\n", ret);
  	}
  

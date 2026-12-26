@@ -53,10 +53,12 @@ if ! grep -Eq '^CONFIG_(TARGET_airoha_an7581_DEVICE|TARGET_DEVICE_airoha_an7581_
 	exit 0
 fi
 
-if grep -Eq '^CONFIG_(TARGET_airoha_an7581_DEVICE|TARGET_DEVICE_airoha_an7581_DEVICE)_gemtek_(xr1710g(-ubi)?|w1701k-ubi)=y$' "$config_file"; then
+if grep -Eq '^CONFIG_(TARGET_airoha_an7581_DEVICE|TARGET_DEVICE_airoha_an7581_DEVICE)_gemtek_(xr1710g(-ubi)?|w1700k-ubi|w1701k-ubi)=y$' "$config_file"; then
 	profile="xr1710g"
 	if grep -Eq '^CONFIG_(TARGET_airoha_an7581_DEVICE|TARGET_DEVICE_airoha_an7581_DEVICE)_gemtek_w1701k-ubi=y$' "$config_file"; then
 		profile="w1701k"
+	elif grep -Eq '^CONFIG_(TARGET_airoha_an7581_DEVICE|TARGET_DEVICE_airoha_an7581_DEVICE)_gemtek_w1700k-ubi=y$' "$config_file"; then
+		profile="w1700k"
 	fi
 	forbidden_packages='(airoha-pon(firmware|manager|-link-watchdog)|airoha-ponctl|airoha-pond|luci-app-(pon|onu)|kmod-airoha-(xpon-en757x|pon-plugins|pon-dataplane|xpon-igmp|gpon-igmp|en7572|xpon|tod|en7581-pcm-spi))'
 	forbidden_build_config=""
@@ -67,6 +69,7 @@ if grep -Eq '^CONFIG_(TARGET_airoha_an7581_DEVICE|TARGET_DEVICE_airoha_an7581_DE
 		kmod-mt7996e
 	)
 	[[ "$profile" != "w1701k" ]] || required_packages+=(kmod-phy-airoha-en8811h)
+	[[ "$profile" != "w1700k" ]] || required_packages+=(kmod-phy-realtek rtl826x-firmware rtl8261c-firmware)
 	manifest_required_packages=("${required_packages[@]}")
 	forbidden_kernel='CONFIG_(AIROHA_PON_COMPAT|PTP_1588_CLOCK_AIROHA_TOD)=(y|m)'
 	required_kernel='CONFIG_NET_AIROHA=y|CONFIG_NET_AIROHA_NPU=y|CONFIG_PCS_AIROHA_AN7581=y'

@@ -8,7 +8,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=procd
-PKG_RELEASE:=5
+PKG_RELEASE:=6
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL=$(PROJECT_GIT)/project/procd.git
@@ -24,7 +24,7 @@ PKG_MAINTAINER:=John Crispin <john@phrozen.org>
 
 PKG_BUILD_FLAGS:=lto
 PKG_ASLR_PIE_REGULAR:=1
-XR_RECOVERY_TARGETS:=gemtek_xr1710g gemtek_w1701k-ubi
+XR_RECOVERY_TARGETS:=gemtek_xr1710g gemtek_w1700k-ubi gemtek_w1701k-ubi
 XR_RECOVERY_CONFIGS:=$(foreach target,$(XR_RECOVERY_TARGETS), \
 	CONFIG_TARGET_airoha_an7581_DEVICE_$(target) \
 	CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_$(target))

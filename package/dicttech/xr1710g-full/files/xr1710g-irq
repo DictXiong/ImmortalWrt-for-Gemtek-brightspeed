@@ -70,7 +70,7 @@ start() {
 
 	read -r board < /tmp/sysinfo/board_name || return 0
 	case "$board" in
-		gemtek,xr1710g|gemtek,xr1710g-ubi|gemtek,w1701k-ubi) ;;
+		gemtek,xr1710g|gemtek,xr1710g-ubi|gemtek,w1700k-ubi|gemtek,w1701k-ubi) ;;
 		*) return 0 ;;
 	esac
 	enabled=$(uci -q get xr1710g_irq.settings.enabled)
