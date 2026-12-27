@@ -213,6 +213,8 @@ class Build:
 # The supported AN7581 devices differ in PHY packages and image defaults.
 # Retain all other effective Kconfig settings, including tool selection and ABI.
 IMAGE_OPTIONS = {
+    'PACKAGE_luci-app-gps', 'PACKAGE_luci-i18n-gps-zh-cn', 'PACKAGE_gpsd', 'PACKAGE_gpsd-utils',
+    'PACKAGE_ucode-mod-socket', 'PACKAGE_libusb-1.0',
     'DEFAULT_rtl8261c-firmware', 'PACKAGE_rtl8261c-firmware',
     'TARGET_airoha_an7581_DEVICE_gemtek_w1700k-ubi',
     'TARGET_PROFILE', 'VERSION_DIST', 'VERSION_NUMBER', 'VERSION_CODE',

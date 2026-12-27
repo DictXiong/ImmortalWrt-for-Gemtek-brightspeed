@@ -1,0 +1,67 @@
+diff --git a/utils/gpsd/Makefile b/utils/gpsd/Makefile
+--- a/utils/gpsd/Makefile
++++ b/utils/gpsd/Makefile
+@@ -9,7 +9,7 @@
+ 
+ PKG_NAME:=gpsd
+ PKG_VERSION:=3.26.1
+-PKG_RELEASE:=4
++PKG_RELEASE:=5
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz
+ PKG_SOURCE_URL:=@SAVANNAH/$(PKG_NAME)
+@@ -21,6 +21,7 @@
+ PKG_CPE_ID:=cpe:/a:gpsd_project:gpsd
+ 
+ PKG_BUILD_DEPENDS:=scons/host
++PKG_CONFIG_DEPENDS:=CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1700k-ubi CONFIG_PACKAGE_xr1710g-full
+ 
+ include $(INCLUDE_DIR)/package.mk
+ include ../../devel/scons/scons.mk
+@@ -137,9 +138,14 @@
+ 	$(SED) 's,/usr/lib,$$$${exec_prefix}/lib,g' $(1)/usr/lib/pkgconfig/libgps.pc
+ endef
+ 
++GPSD_CONFIG:=gpsd.config
++ifeq ($(CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1700k-ubi)$(CONFIG_PACKAGE_xr1710g-full),yy)
++  GPSD_CONFIG:=gpsd.w1700k
++endif
++
+ define Package/gpsd/install
+ 	$(INSTALL_DIR) $(1)/etc/config
+-	$(INSTALL_CONF) ./files/gpsd.config $(1)/etc/config/gpsd
++	$(INSTALL_CONF) ./files/$(GPSD_CONFIG) $(1)/etc/config/gpsd
+ 	$(INSTALL_DIR) $(1)/etc/init.d
+ 	$(INSTALL_BIN) ./files/gpsd.init $(1)/etc/init.d/gpsd
+ 	$(INSTALL_DIR) $(1)/usr/sbin
+diff --git a/utils/gpsd/files/gpsd.init b/utils/gpsd/files/gpsd.init
+--- a/utils/gpsd/files/gpsd.init
++++ b/utils/gpsd/files/gpsd.init
+@@ -16,6 +16,7 @@
+ 		'readonly:bool:1' \
+ 		'devices:list(string)' \
+ 		'listen_globally:bool:0' \
++		'baudrate:uinteger:0' \
+ 		'port:port:2947'
+ }
+ 
+@@ -34,6 +35,7 @@
+ 	procd_set_param command "$PROG" -N -n
+ 
+ 	[ "$listen_globally" -ne 0 ] && procd_append_param command -G
++	[ "$baudrate" -gt 0 ] && procd_append_param command -s "$baudrate"
+ 	procd_append_param command -S "$port"
+ 	procd_append_param command -D "$LOG_LEVEL"
+ 	[ "$readonly" = "1" ] && procd_append_param command -b
+diff --git a/utils/gpsd/files/gpsd.w1700k b/utils/gpsd/files/gpsd.w1700k
+new file mode 100644
+--- /dev/null
++++ b/utils/gpsd/files/gpsd.w1700k
+@@ -0,0 +1,7 @@
++config gpsd 'core'
++	option enabled '1'
++	option port '2947'
++	option listen_globally '0'
++	option readonly '1'
++	option baudrate '921600'
++	list devices '/dev/ttyS2'

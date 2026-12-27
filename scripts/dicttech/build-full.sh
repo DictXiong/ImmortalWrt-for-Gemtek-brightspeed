@@ -78,6 +78,9 @@ if [[ $device != xr1710g ]]; then
  sed -i '/^CONFIG_VERSION_DIST=/d' .config
  printf 'CONFIG_VERSION_DIST="%s"\n' "$version_dist" >> .config
 fi
+if [[ $device == w1700k ]]; then
+ printf '%s\n' 'CONFIG_PACKAGE_luci-app-gps=y' 'CONFIG_PACKAGE_luci-i18n-gps-zh-cn=y' >> .config
+fi
 if [[ $role == ap ]]; then
  printf '%s\n' 'CONFIG_XR1710G_DEFAULT_ROLE_AP=y' >> .config
 else

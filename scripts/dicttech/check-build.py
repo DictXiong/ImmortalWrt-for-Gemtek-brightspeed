@@ -33,6 +33,7 @@ REQUIRED = {
     'bridger', 'kmod-sched-cake', 'kmod-tcp-bbr', 'tc-full',
     'kmod-nfnetlink-queue', 'kmod-nft-queue',
 }
+GPS_PACKAGES = {'gpsd', 'gpsd-utils', 'luci-app-gps', 'luci-i18n-gps-zh-cn'}
 FORBIDDEN = {
     # The AN7581 baseline keeps the boot firmware clock after CPU DVFS faults.
     'cpufreq',
@@ -107,8 +108,14 @@ def local_feed_source(name, source_root=ROOT):
 
 def config(path, layout, *, generated=False, device='xr1710g'):
     values = dict(re.findall(r'^(CONFIG_[A-Za-z0-9_-]+)=(.*)$', path.read_text(), re.M))
-    missing = sorted(p for p in REQUIRED if values.get('CONFIG_PACKAGE_' + p) != 'y')
-    extra = sorted(p for p in FORBIDDEN if values.get('CONFIG_PACKAGE_' + p) == 'y')
+    required, forbidden = REQUIRED, FORBIDDEN
+    if generated:
+        if device == 'w1700k':
+            required = REQUIRED | GPS_PACKAGES
+        else:
+            forbidden = FORBIDDEN | GPS_PACKAGES
+    missing = sorted(p for p in required if values.get('CONFIG_PACKAGE_' + p) != 'y')
+    extra = sorted(p for p in forbidden if values.get('CONFIG_PACKAGE_' + p) == 'y')
     if values.get('CONFIG_BRIDGER_CLIENT_BRIDGE') in ('y', 'm'):
         raise ValueError('Full does not use bridger client MAC translation')
     if missing or extra:
@@ -130,7 +137,7 @@ def config(path, layout, *, generated=False, device='xr1710g'):
                 if key.startswith('CONFIG_TARGET_airoha_an7581_DEVICE_') and value == 'y'}
     if selected != {expected}:
         raise ValueError('Generated Full config does not select only the requested device and layout')
-    return {'layout': layout, 'required_packages': sorted(REQUIRED),
+    return {'layout': layout, 'required_packages': sorted(required),
             'config_sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
