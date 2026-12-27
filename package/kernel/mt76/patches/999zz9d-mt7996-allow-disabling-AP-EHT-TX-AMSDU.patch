@@ -1,0 +1,37 @@
+--- a/mt7996/mcu.c
++++ b/mt7996/mcu.c
+@@ -105,6 +105,10 @@
+ #define HE_MAC(m, c)			u8_get_bits(c, IEEE80211_HE_MAC_##m)
+ #define EHT_PHY(p, c)			u8_get_bits(c, IEEE80211_EHT_PHY_##p)
+ 
++static bool ap_eht_tx_amsdu = true;
++module_param(ap_eht_tx_amsdu, bool, 0444);
++MODULE_PARM_DESC(ap_eht_tx_amsdu, "Enable hardware TX A-MSDU for EHT peers in AP mode");
++
+ static bool sr_scene_detect = true;
+ module_param(sr_scene_detect, bool, 0644);
+ MODULE_PARM_DESC(sr_scene_detect, "Enable firmware scene detection algorithm");
+@@ -3744,6 +3748,12 @@
+ 	    vif->type != NL80211_IFTYPE_AP)
+ 		return;
+ 
++	if (vif->type == NL80211_IFTYPE_AP && link_sta->eht_cap.has_eht &&
++	    !ap_eht_tx_amsdu) {
++		msta_link->wcid.amsdu = false;
++		return;
++	}
++
+ 	if (!link_sta->agg.max_amsdu_len)
+ 		return;
+ 
+Subject: [PATCH] wifi: mt76: mt7996: allow excluding EHT AP peers from HW TX A-MSDU
+
+On an affected W1700K association, tightly spaced replies reached the
+wireless netdev in pairs but only the first was delivered to the client.
+Provide a load-time workaround at station setup, where the firmware
+enables hardware packing. Suppressing the host TX descriptor bit alone
+did not stop the hardware packing counters on Airoha.
+
+Keep the driver default enabled. Do not change BA negotiation, RX,
+non-EHT clients, station mode, mesh, or EHT link selection.
+

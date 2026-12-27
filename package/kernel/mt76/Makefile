@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=mt76
-PKG_RELEASE:=41
+PKG_RELEASE:=43
 
 PKG_LICENSE:=BSD-3-Clause-Clear
 PKG_LICENSE_FILES:=
@@ -18,6 +18,7 @@ PKG_BUILD_PARALLEL:=1
 
 PKG_CONFIG_DEPENDS += \
 	CONFIG_PACKAGE_xr1710g-full \
+	CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1700k-ubi \
 	CONFIG_PACKAGE_MT7996_NPU \
 	CONFIG_PACKAGE_MAC80211_DEBUGFS \
 	CONFIG_PACKAGE_kmod-mt76-usb \
@@ -325,6 +326,9 @@ endef
 # Full keeps both HIFs, the original NPU band map and firmware PPDU limits.
 ifeq ($(CONFIG_PACKAGE_xr1710g-full),y)
   MODPARAMS.mt7996e:=npu_single_hif=0 npu_tx_band_map=0 xr1710g_ppdu_cap=0
+  ifeq ($(CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_w1700k-ubi),y)
+    MODPARAMS.mt7996e+=ap_eht_tx_amsdu=0
+  endif
 else ifeq ($(CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_xr1710g),y)
   MODPARAMS.mt7996e:=npu_single_hif=0
 endif
