@@ -7,6 +7,7 @@ set -Eeuo pipefail
 target=$(realpath "${1:?Pass the target build directory}")
 cd "$(dirname "$0")/../../.."
 
+python3 scripts/dicttech/tests/test_hostapd_inactivity.py "$target"/hostapd-wpad-*/hostapd-*
 python3 scripts/dicttech/tests/test_wifi_mlo.py --sanitize \
  "$target"/hostapd-wpad-*/hostapd-* \
  "$target"/linux-airoha_an7581/mac80211-regular/backports-*
@@ -19,6 +20,7 @@ mt76=("$target"/linux-airoha_an7581/mt76-*)
 python3 scripts/dicttech/tests/test_mt7996_adm.py --sanitize "$mt76/mt7996"
 python3 scripts/tests/test-mt76-npu-rx.py "$mt76"
 python3 scripts/dicttech/tests/test_mt7996_npu_sta_mld.py "$mt76"
+python3 scripts/dicttech/tests/test_mt7996_ap_amsdu.py "$mt76"
 python3 scripts/dicttech/tests/test_mt7996_leave.py "$mt76"
 
 # The TX test independently replays the patch series on the original archive.
