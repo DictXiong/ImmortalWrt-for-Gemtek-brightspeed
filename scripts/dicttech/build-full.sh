@@ -133,6 +133,12 @@ staging_dir/host/bin/unsquashfs4 -no-progress -no-xattrs -excludes \
  -d "$audit/rootfs" "$audit/rootfs.squashfs" dev >"$audit/unsquashfs.log"
 grep -Fx "DISTRIB_DESCRIPTION='$version_dist $version'" "$audit/rootfs/etc/openwrt_release"
 grep -Fx "PRETTY_NAME=\"$version_dist $version\"" "$audit/rootfs/etc/os-release"
+if [[ $device == w1700k ]]; then
+ cmp feeds/packages/utils/gpsd/files/gpsd.w1700k "$audit/rootfs/etc/config/gpsd"
+ test -L "$audit/rootfs/etc/rc.d/S50gpsd"
+ test -s "$audit/rootfs/www/luci-static/resources/view/gps.js"
+ test -s "$audit/rootfs/usr/share/rpcd/ucode/gpsdui"
+fi
 python3 scripts/dicttech/check-rootfs.py --role "$role" --rootfs "$audit/rootfs" \
  --manifest "bin/targets/airoha/an7581/$prefix.manifest" \
  --output "${image%.itb}.rootfs.audit.json"

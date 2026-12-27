@@ -221,6 +221,18 @@ def check_tree(blob, layout, *, device='xr1710g', current=False):
     require(len(cells) == len(expected_cells) and set(cells) == expected_cells,
             'factory EEPROM/MAC cell offsets do not match the selected layout format')
     check_ethernet(nodes, factory_cells, device, partition_layout)
+    if current and device == 'w1700k':
+        for alias, address, driver, clock in (
+            ('serial1', '1fbf0300', 'airoha,en7523-uart', 7372800),
+            ('serial2', '1fbe1000', 'airoha,an7581-hsuart', 14745600),
+        ):
+            path = '/soc/serial@' + address
+            port = nodes.get(path, {})
+            require(nodes.get('/aliases', {}).get(alias) == path.encode() + b'\0' and
+                    port.get('compatible') == driver.encode() + b'\0' and
+                    port.get('clock-frequency') == struct.pack('>I', clock) and
+                    port.get('status', b'okay\0') in {b'okay\0', b'ok\0'},
+                    f'W1700K {alias} binding or clock mismatch')
     i2c = '/soc/i2c0@1fbf8000'
     controller = nodes.get(i2c, {})
     binding = strings(controller.get('compatible', b'\0'))
