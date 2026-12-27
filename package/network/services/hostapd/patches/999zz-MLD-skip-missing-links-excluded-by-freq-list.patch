@@ -1,0 +1,24 @@
+Subject: wpa_supplicant: skip missing MLD links excluded by freq_list
+
+After the ML probe, patch 912 requests a directed scan on the RNR
+channel of each unresolved link. A network can exclude that channel
+from BSS selection. On an interface restricted to the selected radios,
+the kernel can reject the single-channel scan with EINVAL. This internal
+manual scan has no automatic retry, leaving the station in SCANNING.
+
+Apply the network's BSS frequency check before preparing the directed
+scan. Continue looking for other missing links, or let the caller
+associate with the usable links. Keep the initial ML probe intact.
+
+--- a/wpa_supplicant/events.c
++++ b/wpa_supplicant/events.c
+@@ -2203,7 +2203,8 @@ static bool ml_link_missing_scan(struct wpa_supplicant *wpa_s,
+ 	for_each_link(missing_links, link_id) {
+ 		int freq = bss->mld_links[link_id].freq;
+ 
+-		if (freq <= 0)
++		if (freq <= 0 ||
++		    (ssid && !freq_allowed(ssid->freq_list, freq)))
+ 			continue;
+ 
+ 		if (wpas_ml_scan_prepare(wpa_s, ssid, freq))

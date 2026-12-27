@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # This file was generated entirely by AI.
 # It has not been reviewed line by line by a human.
-"""Exercise the MLD to single-link transition and pending TX in prepared sources.
+"""Exercise MLD link scans, the single-link transition and pending TX.
 
 Pass the unpacked and patched hostapd and backports roots. This runs the
 decision code with host stubs. It cannot test over-the-air timing or RCU.
@@ -100,9 +100,68 @@ static void ap_sta_free_wpa_sm(struct hostapd_data *hapd, struct sta_info *sta)
 #define ERR_PTR(code) ((struct sta_info *)(intptr_t)(code))
 #define sta_info_get(sdata, addr) (&old_peer)
 static struct sta_info old_peer;
+
+struct wpa_ssid { int *freq_list; };
+struct wpa_bss {
+    struct { int freq; u8 bssid[6]; } mld_links[3];
+    u16 missing, removed;
+};
+struct wpa_supplicant {
+    struct wpa_ssid *ml_connect_probe_ssid;
+    struct wpa_bss *ml_connect_probe_bss;
+    u16 ml_probe_scanned_links;
+    u8 next_scan_bssid[6];
+    int next_scan_bssid_wildcard_ssid, frequency, scans, associations;
+};
+#define BIT(n) (1U << (n))
+#define for_each_link(mask, i) for ((i) = 0; (i) < 3; (i)++) if ((mask) & BIT(i))
+#define ETH_ALEN 6
+#define os_memcpy memcpy
+#define wpa_dbg(...) ((void)0)
+#define wpa_msg(...) ((void)0)
+#define wpa_bss_get_usable_links(w, b, s, m) (*(m) = (b)->missing)
+#define wpa_bss_parse_reconf_ml_element(w, b) ((b)->removed)
+#define wpas_ml_scan_prepare(w, s, f) ((w)->frequency = (f), 0)
+#define wpa_supplicant_req_scan(w, a, b) ((w)->scans++)
+#define wpa_supplicant_associate(w, b, s) ((w)->associations++)
 '''
 
 CASES = r'''
+static void test_missing_links(void)
+{
+    int allowed[] = { 5180, 6115, 0 };
+    struct wpa_ssid ssid = { .freq_list = allowed };
+    struct wpa_bss bss = {
+        .mld_links = { { 2412, { 1 } }, { 5180, { 2 } }, { 6115, { 3 } } },
+        .missing = BIT(0) | BIT(1) | BIT(2),
+        .removed = BIT(2),
+    };
+    struct wpa_supplicant w = {
+        .ml_connect_probe_ssid = &ssid, .ml_connect_probe_bss = &bss,
+    };
+
+    /* Skip the excluded link and scan the next allowed BSSID once. */
+    assert(!freq_allowed(allowed, 2412));
+    assert(ml_link_probe_scan(&w));
+    assert(w.frequency == 5180 && w.next_scan_bssid[0] == 2);
+    assert(w.ml_probe_scanned_links == BIT(1) && w.scans == 1 && !w.associations);
+    /* No eligible links left. Complete the pending association. */
+    assert(ml_link_probe_scan(&w));
+    assert(w.scans == 1 && w.associations == 1);
+    assert(!w.ml_connect_probe_ssid && !w.ml_connect_probe_bss);
+    assert(!ml_link_probe_scan(&w));
+
+    /* A missing frequency list leaves all valid channels available. */
+    ssid.freq_list = NULL;
+    w.ml_probe_scanned_links = 0;
+    assert(ml_link_missing_scan(&w, &bss, &ssid));
+    assert(w.frequency == 2412 && w.next_scan_bssid[0] == 1);
+    bss.mld_links[0].freq = 0;
+    w.ml_probe_scanned_links = 0;
+    assert(ml_link_missing_scan(&w, &bss, &ssid));
+    assert(w.frequency == 5180 && w.scans == 3);
+}
+
 static void test_transition(bool retained, unsigned alg, int policy, bool fail_reset)
 {
     struct bss conf = { .mld_ap = true, .wpa = true };
@@ -157,6 +216,7 @@ int main(void)
         .auth_alg = WLAN_AUTH_SAE,
     };
     u8 mle = 0;
+    test_missing_links();
     assert(!wpa_auth_sta_is_mld(NULL));
     for (int retained = 0; retained <= 1; retained++) {
         for (unsigned alg = WLAN_AUTH_OPEN; alg <= WLAN_AUTH_SAE; alg++) {
@@ -336,6 +396,10 @@ static struct sta_info *pending(bool processing, bool no_sta)
     code += '    return sta;\n}\n'
     code += 'static bool expedited(struct ieee80211_sub_if_data *sdata, struct sta_info *sta)\n{\n'
     code += section(sta, 'return sta_info_destroy_sync(sta, sta &&', '\n}') + '\n}\n'
+    events = (host / 'wpa_supplicant/events.c').read_text()
+    code += function(events, 'static int freq_allowed(')
+    code += function(events, 'static bool ml_link_missing_scan(')
+    code += function(events, 'static bool ml_link_probe_scan(')
     return STUBS + code + CASES
 
 
@@ -354,7 +418,7 @@ def main():
                         '-x', 'c', '-', '-o', binary],
                        input=source(args.hostapd, args.backports), text=True, check=True)
         subprocess.run([binary], check=True)
-    print('PASS MLD to SLO with retained or cleared links, policy, TX status, NO_STA retry, legacy deletion')
+    print('PASS MLD missing link scans, transition to SLO, policy, TX status, NO_STA retry, legacy deletion')
 
 
 if __name__ == '__main__':
