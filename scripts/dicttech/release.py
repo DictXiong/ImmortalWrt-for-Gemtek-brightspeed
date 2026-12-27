@@ -22,9 +22,10 @@ LOCAL_FEEDS = ('wrtix', 'wrtmesh')
 LOCAL_SOURCE_KEYS = tuple(f'{name}_source' for name in LOCAL_FEEDS)
 PUBLIC_VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?'
 ROLES = ('gateway', 'ap')
-DEVICES = {'xr1710g': ('legacy', 'ubi'), 'w1701k': ('ubi',)}
+DEVICES = {'xr1710g': ('legacy', 'ubi'), 'w1700k': ('ubi',), 'w1701k': ('ubi',)}
 DEVICE_PHY_PACKAGES = {
     'xr1710g': {'kmod-phy-realtek', 'rtl826x-firmware'},
+    'w1700k': {'kmod-phy-realtek', 'rtl826x-firmware', 'rtl8261c-firmware'},
     'w1701k': {'airoha-en8811h-firmware', 'kmod-phy-airoha-en8811h'},
 }
 
@@ -373,7 +374,7 @@ def assemble(inputs, output, revision, expected_upstream=None, expected_tree=Non
             expected_variant = 'ap' if d['role'] == 'ap' else 'router'
             need(audited_image.get('metadata', {}).get('firmware_variant') == expected_variant,
                  'Firmware variant missing or mismatched')
-            expected_recovery = (device, d['layout']) in {('xr1710g', 'legacy'), ('w1701k', 'ubi')}
+            expected_recovery = (device, d['layout']) in {('xr1710g', 'legacy'), ('w1700k', 'ubi'), ('w1701k', 'ubi')}
             need(audited_image.get('role') == d['role'] and
                  audited_image.get('boot_recovery_rootfs_checked') is True and
                  audited_image.get('boot_recovery') is expected_recovery,
@@ -450,7 +451,7 @@ def main():
         p=plan(ROOT)
         llvm_pin = ROOT/'configs/llvm-bpf.json'
         assemble(args.inputs,args.output,p['release_commit'],p['upstream_base'],git(ROOT,'rev-parse',p['release_commit']+'^{tree}'),
-                 layouts={'xr1710g': args.xr1710g_layout, 'w1701k': 'ubi'},
+                 layouts={**{name: choices[0] for name, choices in DEVICES.items()}, 'xr1710g': args.xr1710g_layout},
                  llvm_pin=llvm_pin if llvm_pin.is_file() else None)
     elif args.action == 'notes': generate_notes(args.pair,args.output)
     else: build(args.directory.resolve(),args.jobs,args.prepare_only,args.reuse_feeds)

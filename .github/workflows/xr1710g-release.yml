@@ -1,4 +1,4 @@
-name: Build ImmortalWrt for XR1710G and W1701K
+name: Build ImmortalWrt for XR1710G, W1700K and W1701K
 
 on:
   push:
@@ -10,7 +10,7 @@ on:
         required: false
         type: string
       layout:
-        description: XR1710G 分区布局（W1701K 固定使用 ubi）
+        description: XR1710G 分区布局（W1700K、W1701K 固定使用 ubi）
         required: true
         default: legacy
         type: choice
@@ -87,12 +87,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [xr1710g, w1701k]
+        device: [xr1710g, w1700k, w1701k]
         role: [gateway, ap]
     env:
       DEVICE: ${{ matrix.device }}
       ROLE: ${{ matrix.role }}
-      LAYOUT: ${{ matrix.device == 'w1701k' && 'ubi' || inputs.layout || 'legacy' }}
+      LAYOUT: ${{ matrix.device != 'xr1710g' && 'ubi' || inputs.layout || 'legacy' }}
     steps:
       # Every device and role builds an isolated checkout of the same commit.
       - uses: actions/checkout@v6
@@ -227,7 +227,7 @@ jobs:
         with:
           pattern: immortalwrt-*-${{ needs.plan.outputs.version }}-${{ needs.plan.outputs.full_commit }}
           path: ${{ runner.temp }}/edition-artifacts
-      - name: Verify both devices and both roles against the pinned source
+      - name: Verify all devices and both roles against the pinned source
         env:
           XR1710G_LAYOUT: ${{ inputs.layout || 'legacy' }}
         run: |
@@ -256,7 +256,7 @@ jobs:
         run: |
           python3 scripts/dicttech/release.py notes --pair release-pair/release-pair.json \
             --output "$RUNNER_TEMP/release-notes.md"
-      - name: Create one draft containing all four Full images
+      - name: Create one draft containing all six Full images
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -276,5 +276,5 @@ jobs:
           release_flags=()
           [[ "$RELEASE_TAG" != *-* ]] || release_flags+=(--prerelease)
           gh release create "$RELEASE_TAG" --target "$RELEASE_SHA" --draft "${release_flags[@]}" \
-            --title "ImmortalWrt for XR1710G and W1701K $RELEASE_TAG" \
+            --title "ImmortalWrt for XR1710G, W1700K and W1701K $RELEASE_TAG" \
             --notes-file "$RUNNER_TEMP/release-notes.md" release-pair/*

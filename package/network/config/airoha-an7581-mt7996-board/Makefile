@@ -3,7 +3,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=airoha-an7581-mt7996-board
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=GPL-2.0-only
 PKGARCH:=all
 
@@ -13,7 +13,7 @@ define Package/airoha-an7581-mt7996-board
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Airoha AN7581 MT7996 board defaults
-  DEPENDS:=@(TARGET_airoha_an7581_DEVICE_gemtek_xr1710g||TARGET_airoha_an7581_DEVICE_gemtek_xr1710g-ubi||TARGET_DEVICE_airoha_an7581_DEVICE_gemtek_xr1710g||TARGET_DEVICE_airoha_an7581_DEVICE_gemtek_xr1710g-ubi||TARGET_airoha_an7581_DEVICE_gemtek_w1700k-ubi||TARGET_airoha_an7581_DEVICE_gemtek_w1701k-ubi||TARGET_DEVICE_airoha_an7581_DEVICE_gemtek_w1701k-ubi)
+  DEPENDS:=@(TARGET_airoha_an7581_DEVICE_gemtek_xr1710g||TARGET_airoha_an7581_DEVICE_gemtek_xr1710g-ubi||TARGET_DEVICE_airoha_an7581_DEVICE_gemtek_xr1710g||TARGET_DEVICE_airoha_an7581_DEVICE_gemtek_xr1710g-ubi||TARGET_airoha_an7581_DEVICE_gemtek_w1700k-ubi||TARGET_DEVICE_airoha_an7581_DEVICE_gemtek_w1700k-ubi||TARGET_airoha_an7581_DEVICE_gemtek_w1701k-ubi||TARGET_DEVICE_airoha_an7581_DEVICE_gemtek_w1701k-ubi)
   HIDDEN:=1
 endef
 

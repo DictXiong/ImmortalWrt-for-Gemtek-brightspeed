@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SYMBOLS = [
     f'CONFIG_{prefix}airoha_an7581_DEVICE_{device}'
     for prefix in ('TARGET_', 'TARGET_DEVICE_')
-    for device in ('gemtek_xr1710g', 'gemtek_xr1710g-ubi', 'gemtek_w1701k-ubi')
+    for device in ('gemtek_xr1710g', 'gemtek_xr1710g-ubi', 'gemtek_w1700k-ubi', 'gemtek_w1701k-ubi')
 ]
 
 
@@ -34,4 +34,4 @@ for selected in [None, *SYMBOLS]:
     for required in ('NET_AIROHA', 'NET_AIROHA_NPU', 'PCS_AIROHA_AN7581'):
         assert f'CONFIG_{required}=y' in config, (selected, required)
     print(f'{selected or "shared PON defaults"}: passed')
-print(f'XR1710G and W1701K kernel config merge: all {1 + len(SYMBOLS)} cases passed')
+print(f'XR1710G, W1700K and W1701K kernel config merge: all {1 + len(SYMBOLS)} cases passed')

@@ -41,6 +41,7 @@ an7581_setup_interfaces()
 		ucidef_set_interfaces_lan_wan "lan1 lan2 lan3 lan4" "eth1"
 		;;
 	gemtek,w1700k-ubi)
+		ucidef_set_hostname "W1700K"
 		gemtek_setup_interfaces "lan2 lan3 lan4" "wan"
 		;;
 	gemtek,w1701k-ubi)

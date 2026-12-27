@@ -2,7 +2,7 @@
 
 [中文](wisp.md)
 
-Full Gateway on the XR1710G and W1701K can use a Wi-Fi station as its WAN.
+Full Gateway on the XR1710G, W1700K and W1701K can use a Wi-Fi station as its WAN.
 Local Ethernet and Wi-Fi clients keep the gateway's normal addressing, DHCP,
 DNS, NAT and guest isolation. The AP role has no WAN and does not run the
 uplink manager or show its page.

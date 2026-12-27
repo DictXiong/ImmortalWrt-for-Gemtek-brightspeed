@@ -26,42 +26,6 @@ define Device/airoha_an7581-evb-multievb
 endef
 TARGET_DEVICES += airoha_an7581-evb-multievb
 
-define Device/gemtek_w1700k-ubi
-  DEVICE_VENDOR := Gemtek
-  DEVICE_MODEL := W1700K
-  DEVICE_VARIANT := UBI
-  DEVICE_ALT0_VENDOR := CenturyLink
-  DEVICE_ALT0_MODEL := W1700K
-  DEVICE_ALT0_VARIANT := UBI
-  DEVICE_ALT1_VENDOR := Lumen
-  DEVICE_ALT1_MODEL := W1700K
-  DEVICE_ALT1_VARIANT := UBI
-  DEVICE_ALT2_VENDOR := Quantum Fiber
-  DEVICE_ALT2_MODEL := W1700K
-  DEVICE_ALT2_VARIANT := UBI
-  DEVICE_DTS := an7581-w1700k-ubi
-  DEVICE_COMPAT_VERSION := 2.0
-  DEVICE_COMPAT_MESSAGE := Partition table has been changed to cooperate \
-       with the vendor bootloader with regard to the BMT/BBT partition at \
-       the end of flash. A reinstall including corrected chainloader is needed.
-  DEVICE_PACKAGES := airoha-en7581-mt7996-npu-firmware airoha-an7581-mt7996-board fitblk \
-		    kmod-hwmon-nct7802 kmod-mt7996-firmware wpad-openssl \
-		    rtl826x-firmware rtl8261c-firmware
-  UBINIZE_OPTS := -E 5
-  BLOCKSIZE := 128k
-  PAGESIZE := 2048
-  UBOOTENV_IN_UBI := 1
-  KERNEL_IN_UBI := 1
-  KERNEL := kernel-bin | libdeflate-gzip
-  KERNEL_INITRAMFS := kernel-bin | lzma | \
-	fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd | pad-to 128k
-  KERNEL_INITRAMFS_SUFFIX := -recovery.itb
-  IMAGES := sysupgrade.itb
-  IMAGE/sysupgrade.itb := append-kernel | fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb external-static-with-rootfs | append-metadata
-  SOC := an7581
-endef
-TARGET_DEVICES += gemtek_w1700k-ubi
-
 define Device/nokia_valyrian
   DEVICE_VENDOR := Nokia
   DEVICE_MODEL := Valyrian
@@ -181,6 +145,19 @@ define Device/gemtek_xr1710g
   SUPPORTED_DEVICES := gemtek,xr1710g
 endef
 TARGET_DEVICES += gemtek_xr1710g
+
+define Device/gemtek_w1700k-ubi
+  DEVICE_DTS := an7581-w1700k-ubi
+  $(call Device/gemtek_xr1710g-common)
+  DEVICE_MODEL := W1700K
+  DEVICE_VARIANT := UBI
+  DEVICE_DESCRIPTION := Gemtek W1700K, sold by CenturyLink, Lumen and Quantum Fiber
+  DEVICE_PACKAGES += rtl8261c-firmware
+  SUPPORTED_DEVICES := gemtek,w1700k-ubi
+  DEVICE_COMPAT_VERSION := 2.0
+  DEVICE_COMPAT_MESSAGE := Firmware requires the W1700K UBI 2.0 layout with the vendor bootloader and a separate chainloader slot.
+endef
+TARGET_DEVICES += gemtek_w1700k-ubi
 
 define Device/gemtek_w1701k-ubi
   DEVICE_DTS := an7581-w1701k-ubi

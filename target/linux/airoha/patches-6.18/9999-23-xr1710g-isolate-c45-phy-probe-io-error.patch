@@ -1,5 +1,5 @@
 From: Codex <codex@localhost>
-Subject: net: mdio: isolate a failed XR1710G external PHY ID read
+Subject: net: mdio: isolate a failed XR1710G or W1700K external PHY ID read
 
 The two external C45 PHYs share the EN7581 switch MDIO bus. A fatal
 ID read at either address currently unregisters the entire bus and
@@ -97,7 +97,7 @@ Preserve probe deferral and errors from all other registration steps.
  }
  
  static int of_mdiobus_register_device(struct mii_bus *mdio,
-@@ -139,14 +141,41 @@
+@@ -139,14 +141,42 @@
  }
  EXPORT_SYMBOL(of_mdiobus_child_is_phy);
  
@@ -126,7 +126,8 @@ Preserve probe deferral and errors from all other registration steps.
  static int __of_mdiobus_parse_phys(struct mii_bus *mdio, struct device_node *np,
  				   bool *scanphys)
  {
-+	bool xr1710g_bus = of_machine_is_compatible("gemtek,xr1710g") &&
++	bool dual_c45_bus = (of_machine_is_compatible("gemtek,xr1710g") ||
++			     of_machine_is_compatible("gemtek,w1700k-ubi")) &&
 +			   of_node_name_eq(np, "mdio") &&
 +			   of_device_is_compatible(np->parent, "airoha,en7581-switch");
 +	int addr, failed_addr = -1, rc = 0;
@@ -140,14 +141,14 @@ Preserve probe deferral and errors from all other registration steps.
  		if (of_node_name_eq(child, "ethernet-phy-package")) {
  			/* Ignore invalid ethernet-phy-package node */
  			if (!of_property_present(child, "reg"))
-@@ -167,10 +196,18 @@
+@@ -167,10 +197,18 @@
  			continue;
  		}
  
 -		if (of_mdiobus_child_is_phy(child))
 -			rc = of_mdiobus_register_phy(mdio, child, addr);
 -		else
-+		external_phy = xr1710g_bus && (addr == 5 || addr == 8);
++		external_phy = dual_c45_bus && (addr == 5 || addr == 8);
 +		if (of_mdiobus_child_is_phy(child)) {
 +			rc = of_mdiobus_register_phy(mdio, child, addr,
 +						    external_phy ? &id_io_error : NULL);
@@ -162,7 +163,7 @@ Preserve probe deferral and errors from all other registration steps.
  
  		if (rc == -ENODEV)
  			dev_err(&mdio->dev,
-@@ -180,6 +217,19 @@
+@@ -180,6 +218,19 @@
  			goto exit;
  	}
  
@@ -182,7 +183,7 @@ Preserve probe deferral and errors from all other registration steps.
  	return 0;
  exit:
  	of_node_put(child);
-@@ -255,7 +305,7 @@
+@@ -255,7 +306,7 @@
  				 * standardized on to indicate that bus
  				 * scanning should continue.
  				 */

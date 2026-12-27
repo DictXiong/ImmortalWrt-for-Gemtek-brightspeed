@@ -2,7 +2,7 @@
 
 xr_failsafe_ports() {
 	case "$(board_name)" in
-		gemtek,xr1710g) printf '%s\n' 'wan lan2 lan3 lan4' ;;
+		gemtek,xr1710g|gemtek,w1700k-ubi) printf '%s\n' 'wan lan2 lan3 lan4' ;;
 		gemtek,w1701k-ubi) printf '%s\n' 'lan1 lan2' ;;
 		*) return 1 ;;
 	esac

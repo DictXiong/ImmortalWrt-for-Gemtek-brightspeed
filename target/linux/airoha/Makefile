@@ -10,9 +10,9 @@ KERNEL_PATCHVER:=6.18
 
 include $(INCLUDE_DIR)/target.mk
 
-# The two copper-only Gemtek boards do not need the legacy FE/QDMA
+# The copper-only Gemtek boards do not need the legacy FE/QDMA
 # and multicast exports used by AN7581 PON boards.
-copper_devices := gemtek_xr1710g gemtek_xr1710g-ubi gemtek_w1701k-ubi
+copper_devices := gemtek_xr1710g gemtek_xr1710g-ubi gemtek_w1700k-ubi gemtek_w1701k-ubi
 ifneq ($(filter y,$(foreach dev,$(copper_devices),$(CONFIG_TARGET_airoha_an7581_DEVICE_$(dev)) $(CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_$(dev)))),)
   LINUX_KCONFIG_LIST += $(PLATFORM_DIR)/an7581/config-xr1710g
   KERNEL_CONFIG_DEPENDS += $(PLATFORM_DIR)/an7581/config-xr1710g

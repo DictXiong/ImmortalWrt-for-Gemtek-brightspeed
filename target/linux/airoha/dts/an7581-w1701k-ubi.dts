@@ -16,7 +16,7 @@
 };
 
 &gdm1 {
-	nvmem-cells = <&lan_mac 4>;
+	/delete-property/ openwrt,netdev-name;
 };
 
 &gdm2 {
@@ -43,10 +43,14 @@
 
 &gsw_port1 {
 	status = "disabled";
+	/delete-property/ nvmem-cells;
+	/delete-property/ nvmem-cell-names;
 };
 
 &gsw_port2 {
 	status = "disabled";
+	/delete-property/ nvmem-cells;
+	/delete-property/ nvmem-cell-names;
 };
 
 &switch {

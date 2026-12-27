@@ -9,7 +9,7 @@
 
 board="$(board_name)"
 case "$board" in
-gemtek,xr1710g|gemtek,xr1710g-ubi|gemtek,w1701k-ubi) ;;
+gemtek,xr1710g|gemtek,xr1710g-ubi|gemtek,w1700k-ubi|gemtek,w1701k-ubi) ;;
 *) exit 0 ;;
 esac
 
@@ -170,7 +170,7 @@ set_wan_clientid_default() {
 #
 # Everything above is what this script is actually for: migrating the legacy
 # netdev spelling (ae_wan/eth0/eth1/lan1 and their VLAN sub-interfaces) to
-# wan/lan2 on XR1710G. Both boards share the WAN DHCP clientid default.
+# wan/lan2 on XR1710G. All three boards share the WAN DHCP clientid default.
 #
 config_load network
 case "$board" in

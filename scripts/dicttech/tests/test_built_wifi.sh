@@ -7,6 +7,7 @@ set -Eeuo pipefail
 target=$(realpath "${1:?Pass the target build directory}")
 cd "$(dirname "$0")/../../.."
 
+python3 scripts/dicttech/tests/test_hostapd_inactivity.py "$target"/hostapd-wpad-*/hostapd-*
 python3 scripts/dicttech/tests/test_wifi_mlo.py --sanitize \
  "$target"/hostapd-wpad-*/hostapd-* \
  "$target"/linux-airoha_an7581/mac80211-regular/backports-*

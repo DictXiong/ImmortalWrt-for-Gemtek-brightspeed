@@ -19,7 +19,8 @@ import llvm_bpf
 
 REPO = Path(__file__).resolve().parents[2]
 RELEASE = 'scripts/dicttech/release.py'
-VARIANTS = ('xr1710g-ap', 'w1701k-ap', 'xr1710g-gateway', 'w1701k-gateway')
+DEVICES = ('xr1710g', 'w1701k', 'w1700k')
+VARIANTS = tuple(f'{device}-{role}' for role in ('ap', 'gateway') for device in DEVICES)
 
 
 def run(*args, **kwargs):
@@ -209,9 +210,11 @@ class Build:
             run('sha256sum', '--strict', '-c', 'sha256sums', cwd=pair, stdout=log)
 
 
-# The two supported AN7581 devices differ in PHY packages and image defaults.
+# The supported AN7581 devices differ in PHY packages and image defaults.
 # Retain all other effective Kconfig settings, including tool selection and ABI.
 IMAGE_OPTIONS = {
+    'DEFAULT_rtl8261c-firmware', 'PACKAGE_rtl8261c-firmware',
+    'TARGET_airoha_an7581_DEVICE_gemtek_w1700k-ubi',
     'TARGET_PROFILE', 'VERSION_DIST', 'VERSION_NUMBER', 'VERSION_CODE',
     'XR1710G_DEFAULT_ROLE_AP', 'DEFAULT_kmod-phy-airoha-en8811h', 'DEFAULT_rtl826x-firmware',
     'PACKAGE_kmod-phy-airoha-en8811h', 'PACKAGE_kmod-phy-realtek',
@@ -327,8 +330,8 @@ def build(b, args, revision):
                 if b.save_tools('bootstrap', args.tool_jobs) != entry:
                     raise ValueError('Toolchain inputs changed during bootstrap')
         if not b.offline:
-            # Serialize initial downloads. The two devices need different PHY firmware.
-            for name in variants[:2]:
+            # Serialize initial downloads. Each board needs its own PHY firmware.
+            for name in variants[:len(DEVICES)]:
                 with timed(b.path, name + '.download'):
                     with (b.path/'logs'/f'{name}.download.log').open('x') as log:
                         b.docker(name, args.jobs, log, 'make', 'download', f'-j{args.jobs}', network=True)
