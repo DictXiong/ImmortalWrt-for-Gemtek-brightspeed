@@ -80,6 +80,38 @@ supply topology, SSIDs, VLANs, addresses, secrets and roaming policy. The agent
 itself has no such defaults. See [configuration ownership](dicttech-config-format.md),
 [access and maintenance](dicttech-maintenance.md), and [acceptance](dicttech-acceptance.md).
 
+## W1700K GPS and BLE
+
+Both W1700K roles include the [OpenWrt GPS page](https://github.com/openwrt/luci/commit/936c3f4bc8a246a94365e81903759698274987fc)
+under **Status → GPS**. The local package adds Simplified Chinese. The page
+shows the fix, satellites, sky plot, receiver and recent NMEA sentences.
+A receiver reporting NMEA with no fix may need a clearer view of the sky.
+Coordinates and raw NMEA are private. Only open the OpenStreetMap link if
+you want to share the position with that site.
+
+The [Airoha UART fix](https://github.com/h0m3us3r/w1700k-sdr/pull/35)
+corrects the common driver and the AN7581 high-speed clock. The console
+stays on the separate ns16550 port. Remove any previous baud rate workarounds
+from local clients when moving to this driver.
+
+| W1700K port | Module | Settings | Default owner |
+| --- | --- | --- | --- |
+| `/dev/ttyS1` | EFR32MG21 BLE network coprocessor | 115200, 8N1, no flow control | Free for one BGAPI client |
+| `/dev/ttyS2` | AG3352 GNSS | 921600, 8N1, no flow control | `gpsd` |
+
+The W1700K default in `/etc/config/gpsd` selects the onboard receiver in
+read-only mode and listens on loopback port 2947. Retained settings take
+precedence. Set `gpsd.core.enabled` to `0`, commit the configuration and
+restart the service to release the port. Use `ubus call gpsdui status`
+locally to check reception while the service owns it. No clock source is
+configured by this integration. XR1710G and W1701K Full images omit the
+GPS service and page.
+
+The factory BGAPI stack on W1700K HW 1.0 (4.2.1 build 342) supports passive
+BLE scanning. Use a compatible BGAPI client. Applications that expect a
+BlueZ HCI controller use a different interface. This firmware leaves the
+radio firmware intact and starts no Bluetooth service.
+
 ## LuCI themes
 
 Full installs the [MaoFan fork](https://github.com/DictXiong/luci-theme-maofan)

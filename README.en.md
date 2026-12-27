@@ -14,7 +14,7 @@ Tri-band Wi-Fi 7 firmware for the Gemtek XR1710G, W1700K and W1701K. For each mo
 
 ## What this fork adds to [upstream](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed)
 
-- **W1700K support** covers the UBI 2.0 layout, two 10 GbE ports and two 1 GbE ports.
+- **W1700K support** covers the UBI 2.0 layout, two 10 GbE ports and two 1 GbE ports. Both roles show the [onboard receiver](docs/xr1710g-full.md#w1700k-gps-and-ble) under **Status → GPS** in LuCI.
 - **W1701K support** covers the UBI 2.0 layout, both EN8811H Ethernet ports and all three Wi-Fi bands.
 - Fresh installs use the [**MaoFan**](https://github.com/DictXiong/luci-theme-maofan) theme by default. The dashboard shows each client's signal strength, negotiated link rates and live upload and download speeds side by side.
 - [**wrtmesh**](https://github.com/DictXiong/wrtmesh) manages roaming across APs with wired backhaul. When enabled, the dashboard shows the Mesh topology and wireless clients on each node.
