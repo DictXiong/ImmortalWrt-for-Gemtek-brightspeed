@@ -63,8 +63,11 @@ static void observe(struct device *d, const byte *ad, int len) {
         d->decode_error = NULL;
     } else if (!strcmp(err, "duplicate")) {
         d->duplicates++;
-    } else if (strcmp(err, "no_objects") || !d->accepted)
+    } else if (strcmp(err, "no_objects") || (!d->accepted && !d->decode_error)) {
+        // Xiaomi alternates identification frames and encrypted measurements.
+        // Only a measurement can clear a key or authentication error.
         d->decode_error = err;
+    }
     json_object_put(sample);
 }
 static void advertisement(int id, const byte *p, int n) {
@@ -90,18 +93,20 @@ static void advertisement(int id, const byte *p, int n) {
             snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", p[6], p[5], p[4], p[3],
                      p[2], p[1]);
             snprintf(key, sizeof(key), "%s_%d", mac, p[7]);
-            if (!json_object_object_get(tx.found, key) &&
-                json_object_object_length(tx.found) >= MAX_DEVICES)
+            json_object *previous = json_object_object_get(tx.found, key);
+            if (!previous && json_object_object_length(tx.found) >= MAX_DEVICES)
                 return;
             json_object *o = json_object_new_object();
             putstr(o, "address", mac);
             putstr(o, "address_type", p[7] ? "random" : "public");
             putstr(o, "driver", drivers[i]->id);
-            if (drivers[i]->decode)
-                json_object_object_add(o, "encrypted",
-                                       json_object_new_boolean(drivers[i] == &mibeacon
-                                                                   ? !!(p[k + 3] & 8)
-                                                                   : !!(p[k + 3] & 1)));
+            if (drivers[i]->decode) {
+                bool encrypted = p[k + 3] & (drivers[i] == &mibeacon ? 8 : 1);
+                if (previous &&
+                    json_object_get_boolean(json_object_object_get(previous, "encrypted")))
+                    encrypted = true;
+                json_object_object_add(o, "encrypted", json_object_new_boolean(encrypted));
+            }
             putnum(o, "rssi", (int8_t)p[id == 1 ? 13 : 9]);
             json_object_object_add(tx.found, key, o);
             return;

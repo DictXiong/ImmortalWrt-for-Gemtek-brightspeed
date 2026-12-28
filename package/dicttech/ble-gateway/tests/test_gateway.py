@@ -314,6 +314,56 @@ class Gateway(unittest.TestCase):
                 self.assertEqual(d["accepted"], 0)
                 self.assertNotIn("last_sample", d)
 
+    def test_mibeacon_identification_preserves_diagnostics(self):
+        identity = "1695fe10595b0500ab0000000002"
+        for case in ("no_objects", "key_file", "authentication"):
+            with self.subTest(case=case):
+                if case == "authentication":
+                    self.key().write_text("ab" * 16)
+                self.start(HEADER + MI)
+                self.begin_scan()
+                self.assertEqual(self.rpc("scan")["result"], "started")
+                self.advertise(identity)
+                if case != "no_objects":
+                    self.advertise(MI_TH)
+                self.advertise(identity)
+                self.answer(5, 5)
+                self.finish()
+                d = self.state()[0]
+                self.assertEqual(d["error"], case)
+                self.assertEqual(d["accepted"], 0)
+                self.assertNotIn("last_sample", d)
+                found = self.rpc("status")["scan"]["found"]
+                self.assertEqual(
+                    next(iter(found.values()))["encrypted"], case != "no_objects"
+                )
+
+    def test_passive_field_expiry_is_independent(self):
+        del self.options["env"]["ONCE"]
+        self.key()
+        self.start(HEADER + MI)
+        self.begin_scan()
+        self.advertise(MI_TH)
+        self.answer(5, 5)
+        self.begin_scan()
+        self.advertise(MI_BAT)
+        self.advertise(MI_TH)
+        self.answer(5, 5)
+        self.begin_scan()
+        state = json.loads((self.root / "state").read_text())
+        d = state["devices"][0]
+        self.assertEqual((d["accepted"], d["duplicates"]), (2, 1))
+        self.assertNotIn("temperature", d["last_sample"])
+        d["readings"]["temperature"]["at"] -= 181000
+        (self.root / "state").write_text(json.dumps(state))
+        d = self.rpc("status")["devices"][0]
+        self.assertEqual(d["status"], "online")
+        self.assertTrue(d["readings"]["temperature"]["expired"])
+        self.assertNotIn("expired", d["readings"]["battery"])
+        self.p.terminate()
+        self.answer(5, 5)
+        self.finish()
+
     def test_key_permissions_and_malformed_key(self):
         for case in ("mode", "size", "hex", "symlink"):
             with self.subTest(case=case):

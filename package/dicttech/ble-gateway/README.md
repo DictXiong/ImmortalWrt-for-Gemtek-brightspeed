@@ -1,10 +1,11 @@
 # BLE gateway development
 
 See [configuration and MQTT topics](../../../docs/xr1710g-full.md#ble-sensors)
-for use on a W1700K. The only supported sensor in this version is the stock
-LYWSD03MMC. The board check, UART selection and BGAPI command framing live
-in `src/bgapi.c`. Scanning only matches advertising structures. Polling uses
-the exact configured address and address type and checks the opened peer.
+for use on a W1700K. The board check, UART selection, passive scanning
+and BGAPI command framing live in `src/bgapi.c`. Every passive device
+shares a scan window. Only a driver with an explicit GATT `read` callback
+can initiate a connection to a configured address and address type.
+The transport checks the opened peer before dispatching the callback.
 
 ## Add a driver
 
@@ -14,13 +15,21 @@ the exact configured address and address type and checks the opened peer.
    template variable. Use short ASCII identifiers and keep units stable.
 2. Match an individual length-checked advertising structure in `matches`.
    Never treat a product code or an RSSI reading as permission to connect.
-3. In `read`, use the already verified connection. The shared `gatt_notify`
+3. Select one acquisition method. For passive data implement `decode` as
+   in `src/beacon.c`. Check framing, address, encryption policy, authentication
+   and object bounds before accepting a frame. Return a fixed error label
+   or NULL for a valid, non-empty sample. Only new fields are merged into
+   this window. Keep per-device counters separate from sample timestamps.
+   The [BTHome v2 format](https://bthome.io/format/) and
+   [encryption specification](https://bthome.io/encryption/) describe
+   service 0xFCD2. Xiaomi MiBeacon uses service 0xFE95.
+4. For GATT implement `read` and use the already verified connection. The shared `gatt_notify`
    helper discovers the service and characteristic by 128-bit UUID, validates
    the notification handle and length, and unsubscribes. Validate and decode
    values in the driver. Return NULL only for a complete sample, otherwise a
    fixed, non-sensitive error label. Add a transport helper for other GATT
-   procedures. Broadcast-only sensors would also need a passive collection path.
-4. Declare the driver in `gateway.h`, register it in `config.c` and add
+   procedures.
+5. Declare the driver in `gateway.h`, register it in `config.c` and add
    fixtures. The status RPC supplies the model and fields to LuCI. The MQTT
    publisher uses the same field definitions for Home Assistant measurement
    sensors. Update translations and any external driver allowlists as needed.
@@ -28,7 +37,7 @@ the exact configured address and address type and checks the opened peer.
 ## Offline tests
 
 Build all `src/*.c` with `-DTEST_PTY`, the OpenWrt target headers and
-`-luci -ljson-c -lmosquitto`. Set `BLE_TEST_COMMAND` to the absolute binary
+`-luci -ljson-c -lmosquitto -lcrypto`. Set `BLE_TEST_COMMAND` to the absolute binary
 path or a QEMU command with the target loader, libraries and binary. Set
 `MOSQUITTO` to a native broker binary if it is outside PATH. Run
 `python3 tests/test_gateway.py`. The suite creates private temporary
