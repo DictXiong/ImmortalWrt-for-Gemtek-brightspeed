@@ -213,6 +213,8 @@ class Build:
 # The supported AN7581 devices differ in PHY packages and image defaults.
 # Retain all other effective Kconfig settings, including tool selection and ABI.
 IMAGE_OPTIONS = {
+    'PACKAGE_ble-gateway', 'PACKAGE_luci-app-ble-gateway', 'PACKAGE_luci-i18n-ble-gateway-zh-cn',
+    'PACKAGE_libmosquitto-ssl', 'PACKAGE_libcares',
     'PACKAGE_luci-app-gps', 'PACKAGE_luci-i18n-gps-zh-cn', 'PACKAGE_gpsd', 'PACKAGE_gpsd-utils',
     'PACKAGE_ucode-mod-socket', 'PACKAGE_libusb-1.0',
     'DEFAULT_rtl8261c-firmware', 'PACKAGE_rtl8261c-firmware',

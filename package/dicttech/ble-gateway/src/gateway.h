@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+#include <json-c/json.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <time.h>
+
+#ifdef TEST_PTY
+#define RUN "."
+#define PASSWORD "./mqtt.password"
+#else
+#define RUN "/var/run/ble-gateway"
+#define PASSWORD "/etc/ble-gateway.password"
+#endif
+#define MAX_DEVICES 32
+#define DISCOVERY_TTL 120
+typedef uint8_t byte;
+extern volatile sig_atomic_t stopping;
+static inline uint16_t u16(const byte *b) { return b[0] | b[1] << 8; }
+static inline int64_t ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return 1000LL * ts.tv_sec + ts.tv_nsec / 1000000;
+}
+static inline void putstr(json_object *obj, const char *key, const char *value) {
+    json_object_object_add(obj, key, json_object_new_string(value));
+}
+static inline void putnum(json_object *obj, const char *key, int64_t value) {
+    json_object_object_add(obj, key, json_object_new_int64(value));
+}
+
+struct field {
+    const char *key, *label, *unit, *device_class;
+};
+struct driver {
+    const char *id, *model, *manufacturer;
+    bool (*matches)(const byte *ad, int len);
+    const char *(*read)(int fd, json_object *sample);
+    const struct field *fields;
+};
+extern const struct driver lywsd03mmc;
+extern const struct driver *const drivers[];
+struct device {
+    const char *name;
+    byte address[7]; // BGAPI wire order, followed by address type
+    const struct driver *driver;
+    int interval;
+    int64_t next, last;
+    const char *error, *publish;
+    json_object *sample;
+};
+struct broker {
+    const char *host, *topic, *username, *discovery;
+    int port;
+    bool tls, password;
+};
+const char *gatt_notify(int fd, const byte *service, const byte *characteristic, byte *value,
+                        int len);
+const char *radio_read(struct device *device, json_object *sample);
+const char *radio_scan(json_object *found);
+const char *publish(const struct broker *broker, const struct device *device);
+void identity(const byte *addr, char *id);
+int configure(struct broker *broker, struct device *devices);

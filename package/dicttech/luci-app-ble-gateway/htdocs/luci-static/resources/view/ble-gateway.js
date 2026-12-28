@@ -1,0 +1,165 @@
+'use strict';
+'require view';
+'require form';
+'require rpc';
+'require uci';
+'require ui';
+'require poll';
+'require dom';
+
+const config = 'ble_gateway';
+const status = rpc.declare({ object: 'ble-gateway', method: 'status', expect: { '': {} } });
+const scan = rpc.declare({ object: 'ble-gateway', method: 'scan', expect: { '': {} } });
+const labels = {
+	online: _('Online'), offline: _('Offline'), waiting: _('Waiting'), retrying: _('Retrying')
+};
+
+function table(headers, rows) {
+	return E('table', { 'class': 'table' }, [
+		E('tr', { 'class': 'tr table-titles' }, headers.map(h => E('th', { 'class': 'th' }, [ h ]))),
+		...rows.map(cells => E('tr', { 'class': 'tr' },
+			cells.map(c => E('td', { 'class': 'td' }, [ c ]))))
+	]);
+}
+
+function readings(s) {
+	return (s.devices || []).map(d => {
+		const v = d.last_sample;
+		const result = (labels[d.status] || d.status) + (d.error ? ' (' + d.error + ')' : '');
+		return [ d.name, d.id, result,
+			v ? new Date(v.timestamp * 1000).toLocaleString() : '—',
+			v ? v.temperature.toFixed(2) + ' °C' : '—',
+			v ? v.humidity + ' %' : '—', v ? v.battery_mv + ' mV' : '—', d.mqtt || '—' ];
+	});
+}
+
+function addDevice(m, device) {
+	return m.save(() => {
+		const exists = uci.sections(config, 'device').some(s =>
+			(s.address || '').toUpperCase() === device.address && (s.address_type || 'public') === device.address_type);
+		if (exists)
+			return;
+		const sid = uci.add(config, 'device');
+		for (const k of [ 'address', 'address_type', 'driver' ])
+			uci.set(config, sid, k, device[k]);
+		uci.set(config, sid, 'interval', '300');
+		uci.set(config, sid, 'enabled', '1');
+	});
+}
+
+function panel(m, s, busy) {
+	const nodes = [ E('h3', {}, [ _('Last readings') ]) ];
+	if (s.running)
+		nodes.push(table([ _('Name'), _('ID'), _('Status'), _('Last success'), _('Temperature'),
+			_('Humidity'), _('Battery voltage'), 'MQTT' ], readings(s)));
+	else
+		nodes.push(E('p', {}, [ _('Polling is stopped.') ]));
+	nodes.push(E('h3', {}, [ _('Nearby sensors') ]));
+	if (s.scan) {
+		if (s.scan.result !== 'done')
+			nodes.push(E('p', {}, [ _('Scan failed'), ' (', s.scan.result, ')' ]));
+		else {
+			const found = Object.values(s.scan.found || {});
+			nodes.push(found.length ? table([ _('Driver'), _('Address'), _('Address type'), 'RSSI', '' ],
+				found.map(d => [ d.driver, d.address, d.address_type, d.rssi + ' dBm',
+					E('button', { 'class': 'btn', 'type': 'button', 'disabled': m.readonly || null,
+						'click': ui.createHandlerFn(null, () => addDevice(m, d)) }, [ _('Add') ]) ]))
+				: E('p', {}, [ _('No supported devices found.') ]));
+		}
+	}
+	if (busy)
+		nodes.push(E('p', {}, [ _('Scanning…') ]));
+	return nodes;
+}
+
+return view.extend({
+	load() {
+		return Promise.all([ uci.load(config), status() ]);
+	},
+
+	render(data) {
+		const m = new form.Map(config, _('BLE Gateway'),
+			_('Only configured devices are polled. Scanning is passive and can be requested while polling is stopped.'));
+		const s = m.section(form.NamedSection, 'main', 'gateway', _('Collection'));
+		function flag(section, key, title, initial) {
+			const o = section.option(form.Flag, key, title);
+			o.default = initial;
+			o.rmempty = false;
+			return o;
+		}
+		const enabled = flag(s, 'enabled', _('Enable polling'), '0');
+		enabled.validate = (sid, v) => v !== '1' || devices.cfgsections().some(id =>
+			active.formvalue(id) === '1') || _('Add and enable at least one device.');
+		let o = s.option(form.Value, 'host', _('MQTT broker'), _('Leave empty for local readings only.'));
+		o.datatype = 'host';
+		o = s.option(form.Value, 'port', _('Port'));
+		o.datatype = 'port';
+		o.placeholder = _('8883 with TLS, otherwise 1883');
+		flag(s, 'tls', _('Verify broker with TLS'), '1');
+		s.option(form.Value, 'username', _('Username'));
+		o = flag(s, 'password_file', _('Use password file'), '0');
+		o.description = _('Read /etc/ble-gateway.password (root, mode 0600). Requires a username.');
+		o.validate = (sid, v) => v !== '1' || !!m.lookupOption('username',sid)[0].formvalue(sid) || _('Username required.');
+		function topic(key, title, initial) {
+			const opt = s.option(form.Value, key, title);
+			opt.default = initial;
+			opt.rmempty = false;
+			opt.validate = (sid, v) => /^[a-zA-Z0-9_.-]+(\/[a-zA-Z0-9_.-]+)*$/.test(v) && v.length <= 96 || _('Invalid topic prefix.');
+			return opt;
+		}
+		topic('topic', _('MQTT topic prefix'), 'ble');
+		o = flag(s, 'discovery', _('Home Assistant discovery'), '0');
+		o.validate = (sid, v) => v !== '1' || !!m.lookupOption('host',sid)[0].formvalue(sid) || _('MQTT broker required.');
+		topic('discovery_prefix', _('Discovery prefix'), 'homeassistant').depends('discovery', '1');
+
+		const devices = m.section(form.TypedSection, 'device', _('Sensors'));
+		devices.anonymous = true;
+		devices.addremove = true;
+		const active = flag(devices, 'enabled', _('Enabled'), '1');
+		o = devices.option(form.Value, 'name', _('Name'));
+		o.datatype = 'maxlength(64)';
+		o = devices.option(form.ListValue, 'driver', _('Driver'));
+		o.value('lywsd03mmc', 'Xiaomi LYWSD03MMC');
+		o.default = 'lywsd03mmc';
+		o.rmempty = false;
+		const address = devices.option(form.Value, 'address', _('Address'));
+		address.rmempty = false;
+		const kind = devices.option(form.ListValue, 'address_type', _('Address type'));
+		kind.value('public', _('Public'));
+		kind.value('random', _('Random'));
+		kind.default = 'public';
+		kind.rmempty = false;
+		address.validate = (sid, v) => {
+			if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(v))
+				return _('Invalid BLE address.');
+			return !devices.cfgsections().some(id => id !== sid &&
+				(address.formvalue(id) || '').toUpperCase() === v.toUpperCase() &&
+				kind.formvalue(id) === kind.formvalue(sid)) || _('Duplicate sensor.');
+		};
+		o = devices.option(form.Value, 'interval', _('Polling interval (seconds)'));
+		o.datatype = 'range(60,86400)';
+		o.default = '300';
+		o.rmempty = false;
+
+		return m.render().then(formNode => {
+			let until = 0;
+			const info = E('div', {}, panel(m, data[1], false));
+			const button = E('button', { 'type': 'button', 'class': 'btn cbi-button-action',
+				'disabled': m.readonly || null,
+				'click': ui.createHandlerFn(this, () => scan().then(reply => {
+					if (reply.result !== 'started')
+						return ui.addNotification(null, E('p', {}, [ _('Radio busy or unavailable. Try again shortly.') ]));
+					until = Date.now() + 22000;
+					button.disabled = true;
+					dom.content(info, panel(m, { running: false }, true));
+				})) }, [ _('Scan for 13 seconds') ]);
+			poll.add(() => status().then(state => {
+				if (state.scan || Date.now() > until)
+					until = 0;
+				button.disabled = m.readonly || !!until;
+				dom.content(info, panel(m, state, !!until));
+			}), 3);
+			return E('div', {}, [ info, button, formNode ]);
+		});
+	}
+});

@@ -23,11 +23,13 @@ LOCAL_SOURCE_KEYS = tuple(f'{name}_source' for name in LOCAL_FEEDS)
 PUBLIC_VERSION = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?'
 ROLES = ('gateway', 'ap')
 DEVICES = {'xr1710g': ('legacy', 'ubi'), 'w1700k': ('ubi',), 'w1701k': ('ubi',)}
+BLE_PACKAGES = {'ble-gateway', 'luci-app-ble-gateway', 'luci-i18n-ble-gateway-zh-cn',
+                'libmosquitto-ssl', 'libcares'}
 GPS_PACKAGES = {'luci-app-gps', 'luci-i18n-gps-zh-cn', 'gpsd', 'gpsd-utils',
                 'ucode-mod-socket', 'libusb-1.0-0'}
 DEVICE_PACKAGES = {
     'xr1710g': {'kmod-phy-realtek', 'rtl826x-firmware'},
-    'w1700k': {'kmod-phy-realtek', 'rtl826x-firmware', 'rtl8261c-firmware'} | GPS_PACKAGES,
+    'w1700k': {'kmod-phy-realtek', 'rtl826x-firmware', 'rtl8261c-firmware'} | GPS_PACKAGES | BLE_PACKAGES,
     'w1701k': {'airoha-en8811h-firmware', 'kmod-phy-airoha-en8811h'},
 }
 
@@ -279,7 +281,7 @@ def normalized_feeds(data, receipt):
 
 def comparable_manifest(device, manifest):
     packages = set()
-    gps = set()
+    gps, ble = set(), set()
     for line in manifest:
         if not line or line.startswith('#'):
             continue
@@ -287,10 +289,13 @@ def comparable_manifest(device, manifest):
         need(separator and name and version, 'Malformed Full package manifest')
         if name in GPS_PACKAGES:
             gps.add(name)
+        if name in BLE_PACKAGES:
+            ble.add(name)
         if name not in DEVICE_PACKAGES[device]:
             # The module ABI hash is device-specific even for the same kernel.
             packages.add((name, version.split('~', 1)[0] if name == 'kernel' else version))
     if device == 'w1700k':
+        need(ble == BLE_PACKAGES, 'W1700K missing BLE packages: ' + ', '.join(sorted(BLE_PACKAGES - ble)))
         need(gps == GPS_PACKAGES, 'W1700K missing GPS packages: ' + ', '.join(sorted(GPS_PACKAGES - gps)))
     return packages
 

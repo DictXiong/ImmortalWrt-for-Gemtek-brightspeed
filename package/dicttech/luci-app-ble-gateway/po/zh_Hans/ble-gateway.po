@@ -1,0 +1,149 @@
+msgid ""
+msgstr "Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Online"
+msgstr "在线"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "Waiting"
+msgstr "等待中"
+
+msgid "Retrying"
+msgstr "重试中"
+
+msgid "Last readings"
+msgstr "最近读数"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "ID"
+msgstr "标识"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Last success"
+msgstr "最近成功时间"
+
+msgid "Temperature"
+msgstr "温度"
+
+msgid "Humidity"
+msgstr "湿度"
+
+msgid "Battery voltage"
+msgstr "电池电压"
+
+msgid "Polling is stopped."
+msgstr "采集已停止。"
+
+msgid "Nearby sensors"
+msgstr "附近的传感器"
+
+msgid "Scan failed"
+msgstr "扫描失败"
+
+msgid "Driver"
+msgstr "驱动"
+
+msgid "Address"
+msgstr "地址"
+
+msgid "Address type"
+msgstr "地址类型"
+
+msgid "Add"
+msgstr "添加"
+
+msgid "No supported devices found."
+msgstr "未发现支持的设备。"
+
+msgid "Scanning…"
+msgstr "扫描中…"
+
+msgid "BLE Gateway"
+msgstr "蓝牙低功耗网关"
+
+msgid "Only configured devices are polled. Scanning is passive and can be requested while polling is stopped."
+msgstr "仅轮询已配置的设备。停止采集时也可以手动被动扫描。"
+
+msgid "Collection"
+msgstr "数据采集"
+
+msgid "Enable polling"
+msgstr "启用轮询"
+
+msgid "Add and enable at least one device."
+msgstr "请至少添加并启用一台设备。"
+
+msgid "MQTT broker"
+msgstr "MQTT 服务器"
+
+msgid "Leave empty for local readings only."
+msgstr "留空时仅在本机显示读数。"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "8883 with TLS, otherwise 1883"
+msgstr "使用 TLS 时默认 8883，否则为 1883"
+
+msgid "Verify broker with TLS"
+msgstr "通过 TLS 校验服务器"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Use password file"
+msgstr "使用密码文件"
+
+msgid "Read /etc/ble-gateway.password (root, mode 0600). Requires a username."
+msgstr "读取 /etc/ble-gateway.password（属主为 root，权限为 0600）。需要填写用户名。"
+
+msgid "Username required."
+msgstr "请填写用户名。"
+
+msgid "Invalid topic prefix."
+msgstr "主题前缀无效。"
+
+msgid "MQTT topic prefix"
+msgstr "MQTT 主题前缀"
+
+msgid "Home Assistant discovery"
+msgstr "Home Assistant 自动发现"
+
+msgid "MQTT broker required."
+msgstr "请填写 MQTT 服务器。"
+
+msgid "Discovery prefix"
+msgstr "发现主题前缀"
+
+msgid "Sensors"
+msgstr "传感器"
+
+msgid "Enabled"
+msgstr "启用"
+
+msgid "Public"
+msgstr "公开地址"
+
+msgid "Random"
+msgstr "随机地址"
+
+msgid "Invalid BLE address."
+msgstr "蓝牙地址无效。"
+
+msgid "Duplicate sensor."
+msgstr "传感器重复。"
+
+msgid "Polling interval (seconds)"
+msgstr "轮询间隔（秒）"
+
+msgid "Radio busy or unavailable. Try again shortly."
+msgstr "蓝牙模块忙或不可用，请稍后重试。"
+
+msgid "Scan for 13 seconds"
+msgstr "扫描 13 秒"

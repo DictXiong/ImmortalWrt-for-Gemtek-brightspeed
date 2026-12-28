@@ -1,0 +1,8 @@
+{
+	"admin/services/ble-gateway": {
+		"title": "BLE Gateway",
+		"order": 75,
+		"action": { "type": "view", "path": "ble-gateway" },
+		"depends": { "acl": [ "luci-app-ble-gateway" ] }
+	}
+}

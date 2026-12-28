@@ -79,7 +79,8 @@ if [[ $device != xr1710g ]]; then
  printf 'CONFIG_VERSION_DIST="%s"\n' "$version_dist" >> .config
 fi
 if [[ $device == w1700k ]]; then
- printf '%s\n' 'CONFIG_PACKAGE_luci-app-gps=y' 'CONFIG_PACKAGE_luci-i18n-gps-zh-cn=y' >> .config
+ printf '%s\n' 'CONFIG_PACKAGE_luci-app-gps=y' 'CONFIG_PACKAGE_luci-i18n-gps-zh-cn=y' \
+  'CONFIG_PACKAGE_luci-app-ble-gateway=y' 'CONFIG_PACKAGE_luci-i18n-ble-gateway-zh-cn=y' >> .config
 fi
 if [[ $role == ap ]]; then
  printf '%s\n' 'CONFIG_XR1710G_DEFAULT_ROLE_AP=y' >> .config
@@ -138,6 +139,15 @@ if [[ $device == w1700k ]]; then
  test -L "$audit/rootfs/etc/rc.d/S50gpsd"
  test -s "$audit/rootfs/www/luci-static/resources/view/gps.js"
  test -s "$audit/rootfs/usr/share/rpcd/ucode/gpsdui"
+ cmp package/dicttech/ble-gateway/files/ble_gateway "$audit/rootfs/etc/config/ble_gateway"
+ test -L "$audit/rootfs/etc/rc.d/S97ble-gateway"
+ test -x "$audit/rootfs/usr/libexec/rpcd/ble-gateway"
+ test -s "$audit/rootfs/www/luci-static/resources/view/ble-gateway.js"
+ test -s "$audit/rootfs/usr/share/rpcd/acl.d/luci-app-ble-gateway.json"
+ test ! -e "$audit/rootfs/etc/ble-gateway.password"
+else
+ test ! -e "$audit/rootfs/usr/libexec/rpcd/ble-gateway"
+ test ! -e "$audit/rootfs/etc/config/ble_gateway"
 fi
 python3 scripts/dicttech/check-rootfs.py --role "$role" --rootfs "$audit/rootfs" \
  --manifest "bin/targets/airoha/an7581/$prefix.manifest" \

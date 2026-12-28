@@ -1,0 +1,7 @@
+config gateway 'main'
+	option enabled '0'
+	option topic 'ble'
+	option tls '1'
+	option discovery '0'
+	option discovery_prefix 'homeassistant'
+	option password_file '0'

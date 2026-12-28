@@ -33,6 +33,8 @@ REQUIRED = {
     'bridger', 'kmod-sched-cake', 'kmod-tcp-bbr', 'tc-full',
     'kmod-nfnetlink-queue', 'kmod-nft-queue',
 }
+BLE_PACKAGES = {'ble-gateway', 'luci-app-ble-gateway', 'luci-i18n-ble-gateway-zh-cn',
+                'libmosquitto-ssl', 'libcares'}
 GPS_PACKAGES = {'gpsd', 'gpsd-utils', 'luci-app-gps', 'luci-i18n-gps-zh-cn'}
 FORBIDDEN = {
     # The AN7581 baseline keeps the boot firmware clock after CPU DVFS faults.
@@ -111,9 +113,9 @@ def config(path, layout, *, generated=False, device='xr1710g'):
     required, forbidden = REQUIRED, FORBIDDEN
     if generated:
         if device == 'w1700k':
-            required = REQUIRED | GPS_PACKAGES
+            required = REQUIRED | GPS_PACKAGES | BLE_PACKAGES
         else:
-            forbidden = FORBIDDEN | GPS_PACKAGES
+            forbidden = FORBIDDEN | GPS_PACKAGES | BLE_PACKAGES
     missing = sorted(p for p in required if values.get('CONFIG_PACKAGE_' + p) != 'y')
     extra = sorted(p for p in forbidden if values.get('CONFIG_PACKAGE_' + p) == 'y')
     if values.get('CONFIG_BRIDGER_CLIENT_BRIDGE') in ('y', 'm'):
