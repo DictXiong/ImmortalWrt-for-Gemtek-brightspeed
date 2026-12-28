@@ -25,6 +25,11 @@ const values = { main },
 const state = {
   running: false,
   drivers: {
+    bthome: { model: 'BTHome v2', passive: true, fields: [] },
+    mibeacon: { model: 'LYWSD03MMC (MiBeacon)', passive: true, fields: [
+      { key: 'temperature', label: 'Temperature', unit: '°C' },
+      { key: 'battery', label: 'Battery', unit: '%' },
+    ] },
     lywsd03mmc: {
       model: 'LYWSD03MMC',
       manufacturer: 'Xiaomi',
@@ -37,7 +42,7 @@ const state = {
   },
 };
 const found = {
-  a: { address: '02:00:00:00:00:AB', address_type: 'public', driver: 'lywsd03mmc', rssi: -66 },
+  a: { address: '02:00:00:00:00:AB', address_type: 'public', driver: 'mibeacon', encrypted: true, rssi: -66 },
 };
 function call(q) {
   const [, obj, method, args] = q.params || [];
@@ -117,14 +122,16 @@ function call(q) {
   });
   try {
     await page.goto('http://luci.invalid/');
-    await page.getByText('Polling is stopped.', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Scan for 13 seconds' }).click();
+    await page.getByText('Collection is stopped.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Scan for sensors' }).click();
     await page.getByText('02:00:00:00:00:AB').waitFor();
     await page.locator('tr').filter({ hasText: '-66 dBm' }).getByRole('button', { name: 'Add' }).click();
     await page.waitForFunction(() =>
       Array.from(document.querySelectorAll('input')).some((e) => e.value === '02:00:00:00:00:AB'),
     );
-    assert.equal(values.cfg1.driver, 'lywsd03mmc');
+    assert.equal(values.cfg1.driver, 'mibeacon');
+    await page.getByText('/etc/ble-gateway.0200000000ab_p.key').waitFor();
+    assert.equal(values.cfg1._key, undefined);
     assert.equal(values.cfg1.address_type, 'public');
     assert.equal(values.main.enabled, '0');
     await page.locator('tr').filter({ hasText: '-66 dBm' }).getByRole('button', { name: 'Add' }).click();
@@ -145,17 +152,19 @@ function call(q) {
       running: true,
       devices: [
         {
-          driver: 'lywsd03mmc',
+          driver: 'mibeacon',
           id: '0200000000ab_p',
           name: '<sensor>',
           status: 'online',
-          last_sample: { timestamp: 1780000000, temperature: -3.18, humidity: 48, battery_mv: 2981 },
+          last_sample: { timestamp: 1780000000, battery: 84 },
+          reports: 6, accepted: 2,
+          readings: { temperature: { value: -3.18, age: 20 }, battery: { value: 84, age: 2 } },
           mqtt: 'ok',
         },
       ],
     });
     await page.getByText('Temperature -3.18 °C').waitFor();
-    await page.getByText('Battery voltage 2981 mV').waitFor();
+    await page.getByText('Battery 84 % (2 s)').waitFor();
     await page.setViewportSize({ width: 390, height: 850 });
     assert.equal(await page.locator('sensor').count(), 0);
     assert.equal(await page.getByText('<sensor>').count(), 1);

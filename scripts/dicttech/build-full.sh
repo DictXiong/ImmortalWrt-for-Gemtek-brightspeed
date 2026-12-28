@@ -145,6 +145,7 @@ if [[ $device == w1700k ]]; then
  test -s "$audit/rootfs/www/luci-static/resources/view/ble-gateway.js"
  test -s "$audit/rootfs/usr/share/rpcd/acl.d/luci-app-ble-gateway.json"
  test ! -e "$audit/rootfs/etc/ble-gateway.password"
+ test -z "$(find "$audit/rootfs/etc" -name 'ble-gateway.*.key' -print -quit)"
 else
  test ! -e "$audit/rootfs/usr/libexec/rpcd/ble-gateway"
  test ! -e "$audit/rootfs/etc/config/ble_gateway"

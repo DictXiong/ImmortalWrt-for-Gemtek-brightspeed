@@ -33,7 +33,8 @@ static bool announce(struct mosquitto *m, const struct broker *b, const struct d
                      const char *id, const char *topic, const struct field *f) {
     char unique[96], path[256], tmpl[96];
     snprintf(unique, sizeof(unique), "ble_%s_%s", id, f->key);
-    snprintf(path, sizeof(path), "%s/sensor/%s/config", b->discovery, unique);
+    snprintf(path, sizeof(path), "%s/%s/%s/config", b->discovery,
+             f->unit ? "sensor" : "binary_sensor", unique);
     snprintf(tmpl, sizeof(tmpl), "{{ value_json.%s }}", f->key);
     json_object *cfg = json_object_new_object(), *dev = json_object_new_object();
     putstr(dev, "identifiers", id);
@@ -42,12 +43,23 @@ static bool announce(struct mosquitto *m, const struct broker *b, const struct d
     putstr(dev, "model", d->driver->model);
     json_object_object_add(cfg, "device", dev);
     putstr(cfg, "unique_id", unique);
-    putstr(cfg, "state_topic", topic);
-    putstr(cfg, "value_template", tmpl);
+    if (d->driver->decode) {
+        char scalar[192];
+        snprintf(scalar, sizeof(scalar), "%s/%s", topic, f->key);
+        putstr(cfg, "state_topic", scalar);
+    } else {
+        putstr(cfg, "state_topic", topic);
+        putstr(cfg, "value_template", tmpl);
+    }
     putstr(cfg, "name", f->label);
     putstr(cfg, "device_class", f->device_class);
-    putstr(cfg, "state_class", "measurement");
-    putstr(cfg, "unit_of_measurement", f->unit);
+    if (f->unit) {
+        putstr(cfg, "state_class", "measurement");
+        putstr(cfg, "unit_of_measurement", f->unit);
+    } else {
+        putstr(cfg, "payload_on", "1");
+        putstr(cfg, "payload_off", "0");
+    }
     putnum(cfg, "expire_after", d->interval * 3);
     bool ok = send_json(m, path, cfg, true);
     json_object_put(cfg);
@@ -100,9 +112,19 @@ static int deliver(const struct broker *b, const struct device *d) {
     if (connected < 0)
         return 4;
     if (*b->discovery)
-        for (const struct field *f = d->driver->fields; f->key; f++)
+        for (const struct field *f = d->driver->fields; f->key; f++) {
+            json_object *value = json_object_object_get(d->sample, f->key);
+            if (!value)
+                continue;
             if (!announce(m, b, d, id, topic, f))
                 return 1;
+            if (d->driver->decode) {
+                char scalar[192];
+                snprintf(scalar, sizeof(scalar), "%s/%s", topic, f->key);
+                if (!send_json(m, scalar, value, false))
+                    return 1;
+            }
+        }
     if (!send_json(m, topic, d->sample, false))
         return 1;
     while (pending)

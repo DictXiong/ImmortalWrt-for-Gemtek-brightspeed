@@ -27,10 +27,15 @@ function readings(s) {
 		const v = d.last_sample;
 		const result = (labels[d.status] || d.status) + (d.error ? ' (' + d.error + ')' : '');
 		const fields = (s.drivers[d.driver] || {}).fields || [];
-		const values = fields.filter(f => v && v[f.key] != null).map(f => {
-			const value = f.key === 'temperature' ? v[f.key].toFixed(2) : v[f.key];
-			return E('div', {}, [ _(f.label), ' ', value, ' ', f.unit ]);
+		const values = fields.filter(f => d.readings ? d.readings[f.key] && !d.readings[f.key].expired : v && v[f.key] != null).map(f => {
+			const r = d.readings && d.readings[f.key];
+			const raw = r ? r.value : v[f.key];
+			const value = f.key === 'temperature' ? raw.toFixed(2) : raw;
+			return E('div', {}, [ _(f.label), ' ', value, ' ', f.unit,
+				r ? ' (' + r.age + ' s)' : '' ]);
 		});
+		if (d.reports != null)
+			values.push(E('div', {}, [ _('Frames received / accepted'), ' ', d.reports, ' / ', d.accepted ]));
 		return [ d.name, d.id, result, v ? new Date(v.timestamp * 1000).toLocaleString() : '—',
 			values.length ? E('div', {}, values) : '—', d.mqtt || '—' ];
 	});
@@ -46,6 +51,8 @@ function addDevice(m, device) {
 		const sid = uci.add(config, 'device');
 		for (const k of [ 'address', 'address_type', 'driver' ])
 			uci.set(config, sid, k, device[k]);
+		if (device.driver === 'bthome')
+			uci.set(config, sid, 'bindkey_file', device.encrypted ? '1' : '0');
 		uci.set(config, sid, 'interval', '300');
 		uci.set(config, sid, 'enabled', '1');
 	});
@@ -56,7 +63,7 @@ function panel(m, s, busy) {
 	if (s.running)
 		nodes.push(readings(s));
 	else
-		nodes.push(E('p', {}, [ _('Polling is stopped.') ]));
+		nodes.push(E('p', {}, [ _('Collection is stopped.') ]));
 	nodes.push(E('h3', {}, [ _('Nearby sensors') ]));
 	if (s.scan) {
 		if (s.scan.result !== 'done')
@@ -64,7 +71,7 @@ function panel(m, s, busy) {
 		else {
 			const found = Object.values(s.scan.found || {});
 			nodes.push(found.length ? table([ _('Driver'), _('Address'), _('Address type'), 'RSSI', '' ],
-				found.map(d => [ d.driver, d.address, d.address_type, d.rssi + ' dBm',
+				found.map(d => [ d.driver + (d.encrypted ? ' (' + _('Encrypted') + ')' : ''), d.address, d.address_type, d.rssi + ' dBm',
 					E('button', { 'class': 'btn', 'type': 'button', 'disabled': m.readonly || null,
 						'click': ui.createHandlerFn(null, () => addDevice(m, d)) }, [ _('Add') ]) ]))
 				: E('p', {}, [ _('No supported devices found.') ]));
@@ -82,7 +89,7 @@ return view.extend({
 
 	render(data) {
 		const m = new form.Map(config, _('BLE Gateway'),
-			_('Only configured devices are polled. Scanning is passive and can be requested while polling is stopped.'));
+			_('BTHome and MiBeacon use passive scanning. Only active GATT initiates connections.'));
 		const s = m.section(form.NamedSection, 'main', 'gateway', _('Collection'));
 		function flag(section, key, title, initial) {
 			const o = section.option(form.Flag, key, title);
@@ -90,7 +97,7 @@ return view.extend({
 			o.rmempty = false;
 			return o;
 		}
-		flag(s, 'enabled', _('Enable polling'), '0');
+		flag(s, 'enabled', _('Enable collection'), '0');
 		let o = s.option(form.Value, 'host', _('MQTT broker'), _('Leave empty for local readings only.'));
 		o.datatype = 'host';
 		o = s.option(form.Value, 'port', _('Port'));
@@ -119,9 +126,20 @@ return view.extend({
 		o.datatype = 'maxlength(64)';
 		o = devices.option(form.ListValue, 'driver', _('Driver'));
 		for (const [ id, driver ] of Object.entries(data[1].drivers))
-			o.value(id, driver.manufacturer + ' ' + driver.model);
+			o.value(id, driver.model + ' · ' + (driver.passive ? _('Passive') : _('Active GATT')));
 		o.default = Object.keys(data[1].drivers)[0];
 		o.rmempty = false;
+		o = flag(devices, 'bindkey_file', _('Require encrypted BTHome'), '0');
+		o.depends('driver', 'bthome');
+		o = devices.option(form.DummyValue, '_key', _('BindKey file'));
+		o.depends('driver', 'mibeacon');
+		o.depends({ driver: 'bthome', bindkey_file: '1' });
+		o.description = _('Provision one 32-digit hexadecimal key as root, mode 0600. Restart after rotation. No automatic GATT fallback.');
+		o.cfgvalue = sid => {
+			const mac = (uci.get(config, sid, 'address') || '').replace(/:/g, '').toLowerCase();
+			const suffix = uci.get(config, sid, 'address_type') === 'random' ? 'r' : 'p';
+			return /^[0-9a-f]{12}$/.test(mac) ? '/etc/ble-gateway.' + mac + '_' + suffix + '.key' : '—';
+		};
 		const address = devices.option(form.Value, 'address', _('Address'));
 		address.rmempty = false;
 		const kind = devices.option(form.ListValue, 'address_type', _('Address type'));
@@ -136,7 +154,8 @@ return view.extend({
 				(address.formvalue(id) || '').toUpperCase() === v.toUpperCase() &&
 				kind.formvalue(id) === kind.formvalue(sid)) || _('Duplicate sensor.');
 		};
-		o = devices.option(form.Value, 'interval', _('Polling interval (seconds)'));
+		o = devices.option(form.Value, 'interval', _('Expected interval (seconds)'),
+			_('Passive sensors expire after three intervals. Active GATT waits one interval between connections.'));
 		o.datatype = 'range(60,86400)';
 		o.default = '300';
 		o.rmempty = false;
@@ -167,7 +186,7 @@ return view.extend({
 					until = Date.now() + 22000;
 					button.disabled = true;
 					dom.content(info, panel(m, Object.assign({}, latest, { scan: null }), true));
-				}).catch(err => ui.addNotification(null, E('p', {}, [ err.message ]))) }, [ _('Scan for 13 seconds') ]);
+				}).catch(err => ui.addNotification(null, E('p', {}, [ err.message ]))) }, [ _('Scan for sensors') ]);
 			poll.add(() => status().then(state => {
 				latest = state;
 				if (state.scan || Date.now() > until)

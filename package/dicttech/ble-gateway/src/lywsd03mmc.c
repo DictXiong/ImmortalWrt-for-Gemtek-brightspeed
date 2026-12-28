@@ -33,5 +33,5 @@ static const struct field fields[] = {{"temperature", "Temperature", "°C", "tem
                                       {"humidity", "Humidity", "%", "humidity"},
                                       {"battery_mv", "Battery voltage", "mV", "voltage"},
                                       {0}};
-const struct driver lywsd03mmc = {"lywsd03mmc", "LYWSD03MMC", "Xiaomi",
-                                  matches,      read_sample,  fields};
+const struct driver lywsd03mmc = {"lywsd03mmc", "LYWSD03MMC", "Xiaomi", matches,
+                                  read_sample,  fields,       NULL};

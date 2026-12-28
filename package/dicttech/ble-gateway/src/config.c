@@ -6,7 +6,7 @@
 #include <string.h>
 #include <uci.h>
 
-const struct driver *const drivers[] = {&lywsd03mmc, NULL};
+const struct driver *const drivers[] = {&bthome, &mibeacon, &lywsd03mmc, NULL};
 void identity(const byte *addr, char *id) {
     snprintf(id, 24, "%02x%02x%02x%02x%02x%02x_%c", addr[5], addr[4], addr[3], addr[2], addr[1],
              addr[0], addr[6] ? 'r' : 'p');
@@ -61,6 +61,9 @@ static bool parse_device(struct device *d, struct uci_section *s) {
     for (int i = 0; drivers[i]; i++)
         if (!strcmp(driver, drivers[i]->id))
             d->driver = drivers[i];
+    d->key_file = number(s, "bindkey_file", d->driver == &mibeacon ? "1" : "0", 0, 1);
+    if ((d->driver == &mibeacon && !d->key_file) || (d->driver == &lywsd03mmc && d->key_file))
+        return false;
     d->interval = number(s, "interval", "300", 60, 86400);
     d->name = option(s, "name", d->driver ? d->driver->model : "");
     return d->driver && *d->name && strlen(d->name) <= 64;

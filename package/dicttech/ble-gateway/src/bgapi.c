@@ -17,6 +17,8 @@ enum { IDLE, SERVICE, CHARACTERISTIC, NOTIFY };
 // One transaction per serial lock. The scanner never initiates connections.
 static struct {
     json_object *found;
+    struct device *devices;
+    int count;
     const byte *peer, *uuid;
     byte service[4], ch[2], *value;
     int length, matches, stage, conn, result;
@@ -43,15 +45,45 @@ static int receive(int fd, byte *buf, int len, int64_t until) {
     return n;
 }
 
+// Keep only fields received during this window. Never refresh absent measurements.
+static void observe(struct device *d, const byte *ad, int len) {
+    d->seen = ms();
+    d->reports++;
+    json_object *sample = json_object_new_object();
+    const char *err = d->driver->decode(d, ad, len, sample);
+    if (!err) {
+        if (!d->pending)
+            d->pending = json_object_new_object();
+        json_object_object_foreach(sample, key, value) {
+            json_object_object_add(d->pending, key, json_object_get(value));
+        }
+        d->received = d->seen;
+        d->timestamp = time(NULL);
+        d->accepted++;
+        d->decode_error = NULL;
+    } else if (!strcmp(err, "duplicate")) {
+        d->duplicates++;
+    } else if (strcmp(err, "no_objects") || !d->accepted)
+        d->decode_error = err;
+    json_object_put(sample);
+}
 static void advertisement(int id, const byte *p, int n) {
     int offset = id == 0 ? 18 : id == 1 ? 17 : id == 2 ? 26 : -1;
     if (offset < 0 || n <= offset || n != offset + 1 + p[offset] || p[7] > 1)
+        return;
+    if (id == 2 && p[24] != 0) // fragmented extended advertisement
         return;
     for (int k = offset + 1; k < n;) {
         int len = p[k++];
         if (!len || len > n - k)
             return;
-        for (int i = 0; drivers[i]; i++) {
+        for (int j = 0; j < tx.count; j++) {
+            struct device *d = tx.devices + j;
+            if (d->driver->decode && !memcmp(d->address, p + 1, 7) &&
+                d->driver->matches(p + k, len))
+                observe(d, p + k, len);
+        }
+        for (int i = 0; tx.found && drivers[i]; i++) {
             if (!drivers[i]->matches(p + k, len))
                 continue;
             char mac[18], key[24];
@@ -65,6 +97,11 @@ static void advertisement(int id, const byte *p, int n) {
             putstr(o, "address", mac);
             putstr(o, "address_type", p[7] ? "random" : "public");
             putstr(o, "driver", drivers[i]->id);
+            if (drivers[i]->decode)
+                json_object_object_add(o, "encrypted",
+                                       json_object_new_boolean(drivers[i] == &mibeacon
+                                                                   ? !!(p[k + 3] & 8)
+                                                                   : !!(p[k + 3] & 1)));
             putnum(o, "rssi", (int8_t)p[id == 1 ? 13 : 9]);
             json_object_object_add(tx.found, key, o);
             return;
@@ -73,7 +110,7 @@ static void advertisement(int id, const byte *p, int n) {
     }
 }
 static void event(int cl, int id, const byte *p, int n) {
-    if (cl == 5 && tx.found)
+    if (cl == 5 && (tx.found || tx.devices))
         advertisement(id, p, n);
     if (cl == 6 && id == 0 && n >= 10 && tx.peer && p[8] == tx.conn) {
         if (memcmp(tx.peer, p, 7) || p[7] != 1)
@@ -113,6 +150,12 @@ static int frame(int fd, int cl, int id, int64_t until) {
     int n = receive(fd, h, 4, until);
     if (n == 0)
         return TIMEOUT;
+    // A header may straddle the scan deadline. Finish it before issuing stop.
+    if (n > 0 && n < 4 && !stopping) {
+        int tail = receive(fd, h + n, 4 - n, ms() + 500);
+        if (tail > 0)
+            n += tail;
+    }
     if (n != 4 || (h[0] & 0x78) != 0x20)
         return INVALID;
     n = h[1] + 256 * (h[0] & 7);
@@ -246,7 +289,7 @@ static const char *discover(int fd, json_object *found) {
         stopping = stop;
     return (rc || stop) ? "scan_failed" : NULL;
 }
-static const char *transaction(struct device *d, json_object *data) {
+static const char *transaction(struct device *d, json_object *data, int count) {
 #ifdef TEST_PTY
     const char *path = getenv("PTY");
     if (!path)
@@ -285,8 +328,13 @@ static const char *transaction(struct device *d, json_object *data) {
     if (!cfsetispeed(&now, B115200) && !cfsetospeed(&now, B115200) &&
         !tcsetattr(fd, TCSANOW, &now) && !tcgetattr(fd, &check) && cfgetospeed(&check) == B115200) {
         err = "bgapi";
-        if (!command(fd, 1, 0, NULL, 0) && !command(fd, 1, 27, NULL, 0))
-            err = d ? collect(fd, d, data) : discover(fd, data);
+        if (!command(fd, 1, 0, NULL, 0) && !command(fd, 1, 27, NULL, 0)) {
+            if (count) {
+                tx.devices = d;
+                tx.count = count;
+            }
+            err = d && !count ? collect(fd, d, data) : discover(fd, data);
+        }
     }
     if (tcsetattr(fd, TCSANOW, &old) || tcgetattr(fd, &check) || old.c_cflag != check.c_cflag ||
         old.c_lflag != check.c_lflag || old.c_iflag != check.c_iflag ||
@@ -298,6 +346,8 @@ static const char *transaction(struct device *d, json_object *data) {
     return err;
 }
 const char *radio_read(struct device *device, json_object *sample) {
-    return transaction(device, sample);
+    return transaction(device, sample, 0);
 }
-const char *radio_scan(json_object *found) { return transaction(NULL, found); }
+const char *radio_scan(json_object *found, struct device *devices, int count) {
+    return transaction(devices, found, count);
+}

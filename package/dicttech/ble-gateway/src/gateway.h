@@ -33,13 +33,15 @@ static inline void putnum(json_object *obj, const char *key, int64_t value) {
 struct field {
     const char *key, *label, *unit, *device_class;
 };
+struct device;
 struct driver {
     const char *id, *model, *manufacturer;
     bool (*matches)(const byte *ad, int len);
     const char *(*read)(int fd, json_object *sample);
     const struct field *fields;
+    const char *(*decode)(struct device *, const byte *, int, json_object *);
 };
-extern const struct driver lywsd03mmc;
+extern const struct driver lywsd03mmc, mibeacon, bthome;
 extern const struct driver *const drivers[];
 struct device {
     const char *name;
@@ -48,7 +50,14 @@ struct device {
     int interval;
     int64_t next, last;
     const char *error, *publish;
-    json_object *sample;
+    json_object *sample, *pending, *readings;
+    int64_t seen, received;
+    time_t timestamp;
+    const char *decode_error;
+    unsigned reports, encrypted, accepted, duplicates;
+    bool key_file, key_checked, key_loaded, have_counter;
+    byte key[16];
+    uint32_t counter;
 };
 struct broker {
     const char *host, *topic, *username, *discovery;
@@ -58,7 +67,7 @@ struct broker {
 const char *gatt_notify(int fd, const byte *service, const byte *characteristic, byte *value,
                         int len);
 const char *radio_read(struct device *device, json_object *sample);
-const char *radio_scan(json_object *found);
+const char *radio_scan(json_object *found, struct device *devices, int count);
 const char *publish(const struct broker *broker, const struct device *device);
 void identity(const byte *addr, char *id);
 int configure(struct broker *broker, struct device *devices);

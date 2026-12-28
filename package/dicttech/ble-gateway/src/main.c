@@ -43,6 +43,16 @@ static void snapshot(const struct device *devices, int n) {
                : ms() - d->last >= 3000LL * d->interval ? "offline"
                : d->error                               ? "retrying"
                                                         : "online");
+        if (d->driver->decode) {
+            putnum(item, "reports", d->reports);
+            putnum(item, "encrypted", d->encrypted);
+            putnum(item, "accepted", d->accepted);
+            putnum(item, "duplicates", d->duplicates);
+            if (d->seen)
+                putnum(item, "seen_ms", d->seen);
+            if (d->readings)
+                json_object_object_add(item, "readings", json_object_get(d->readings));
+        }
         if (d->error)
             putstr(item, "error", d->error);
         if (d->sample) {
@@ -57,6 +67,76 @@ static void snapshot(const struct device *devices, int n) {
     save(RUN "/state", state);
 }
 
+static void commit(const struct broker *b, struct device *d, json_object *sample, int64_t received,
+                   time_t timestamp) {
+    if (d->driver->decode) {
+        if (!d->readings)
+            d->readings = json_object_new_object();
+        json_object_object_foreach(sample, key, value) {
+            json_object *v = json_object_new_object();
+            json_object_object_add(v, "value", json_object_get(value));
+            putnum(v, "at", received);
+            json_object_object_add(d->readings, key, v);
+        }
+    }
+    char id[24];
+    identity(d->address, id);
+    putstr(sample, "id", id);
+    putstr(sample, "driver", d->driver->id);
+    putnum(sample, "timestamp", timestamp);
+    d->last = received;
+    json_object_put(d->sample);
+    d->sample = sample;
+    d->publish = publish(b, d);
+}
+
+static void save_scan(json_object *found, const char *err) {
+    json_object *result = json_object_new_object();
+    putnum(result, "at", ms() / 1000);
+    putstr(result, "result", err ? err : "done");
+    if (!err)
+        json_object_object_add(result, "found", found);
+    else
+        json_object_put(found);
+    save(RUN "/scan", result);
+}
+
+static bool locked(const char *path) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    bool busy = fd >= 0 && flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK;
+    if (fd >= 0)
+        close(fd);
+    return busy;
+}
+
+// A single passive scan covers every configured beacon. Only expose nearby
+// devices on an explicit discovery request. Drop the UART before MQTT I/O.
+static void listen_window(const struct broker *b, struct device *devices, int n, int radio) {
+    int listener = acquire(RUN "/listening.lock");
+    json_object *found = json_object_new_object();
+    const char *err = radio_scan(found, devices, n);
+    if (listener >= 0)
+        close(listener);
+    if (!unlink(RUN "/request"))
+        save_scan(found, err);
+    else
+        json_object_put(found);
+    close(radio);
+    for (int i = 0; i < n && !stopping; i++) {
+        struct device *d = devices + i;
+        if (!d->driver->decode)
+            continue;
+        d->error = err ? err : d->decode_error;
+        if (d->pending) {
+            commit(b, d, d->pending, d->received, d->timestamp);
+            d->pending = NULL;
+        }
+    }
+    snapshot(devices, n);
+    if (err)
+        sleep(1);
+}
+
 static int serve(void) {
     int lock = acquire(RUN "/daemon.lock");
     if (lock < 0)
@@ -65,47 +145,57 @@ static int serve(void) {
     struct device devices[MAX_DEVICES] = {0};
     int n = configure(&b, devices);
     unlink(RUN "/state");
+    unlink(RUN "/request");
     if (n <= 0) {
         if (n < 0)
             fprintf(stderr, "ble-gateway: invalid or empty configuration\n");
         return n < 0 ? 1 : 0;
     }
     snapshot(devices, n);
+    bool passive = false;
+    for (int i = 0; i < n; i++)
+        passive |= devices[i].driver->decode != NULL;
     int index = 0;
     while (!stopping) {
-        struct device *d = &devices[index];
-        index = (index + 1) % n;
-        if (d->next > ms()) {
-            if (!index)
+        if (passive) {
+            int radio = acquire(RUN "/radio.lock");
+            if (radio < 0) {
                 sleep(1);
-            continue;
+                continue;
+            }
+            listen_window(&b, devices, n, radio);
         }
-        int radio = acquire(RUN "/radio.lock");
-        if (radio < 0) {
-            sleep(1);
-            continue;
+        // Alternate shared listening and at most one due GATT transaction.
+        bool polled = false;
+        for (int i = 0; i < n && !stopping; i++) {
+            struct device *d = &devices[index];
+            index = (index + 1) % n;
+            if (d->driver->decode || d->next > ms())
+                continue;
+            int radio = acquire(RUN "/radio.lock");
+            if (radio < 0) {
+                sleep(1);
+                break;
+            }
+            json_object *sample = json_object_new_object();
+            d->error = radio_read(d, sample);
+            close(radio);
+            if (!d->error && !stopping)
+                commit(&b, d, sample, ms(), time(NULL));
+            else
+                json_object_put(sample);
+            d->next = ms() + 1000LL * d->interval;
+            snapshot(devices, n);
+            polled = true;
+            if (passive)
+                break;
         }
-        json_object *sample = json_object_new_object();
-        d->error = radio_read(d, sample);
-        close(radio);
-        if (!d->error && !stopping) {
-            char id[24];
-            identity(d->address, id);
-            putstr(sample, "id", id);
-            putstr(sample, "driver", d->driver->id);
-            putnum(sample, "timestamp", time(NULL));
-            d->last = ms();
-            json_object_put(d->sample);
-            d->sample = sample;
-            d->publish = publish(&b, d);
-        } else
-            json_object_put(sample);
-        d->next = ms() + 1000LL * d->interval;
-        snapshot(devices, n);
 #ifdef TEST_PTY
-        if (!index && getenv("ONCE"))
+        if (getenv("ONCE"))
             break;
 #endif
+        if (!passive && !polled)
+            sleep(1);
     }
 #ifndef TEST_PTY
     unlink(RUN "/state");
@@ -117,6 +207,15 @@ static int serve(void) {
 static int scan(void) {
     int lock = acquire(RUN "/radio.lock");
     if (lock < 0) {
+        if (locked(RUN "/listening.lock")) {
+            unlink(RUN "/scan");
+            int req = open(RUN "/request", O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (req >= 0) {
+                close(req);
+                puts("{\"result\":\"started\"}");
+                return 0;
+            }
+        }
         puts("{\"result\":\"busy\"}");
         return 0;
     }
@@ -136,22 +235,15 @@ static int scan(void) {
         dup2(nullfd, 1);
         dup2(nullfd, 2);
     }
-    json_object *result = json_object_new_object(), *found = json_object_new_object();
-    const char *err = radio_scan(found);
-    putnum(result, "at", ms() / 1000);
-    putstr(result, "result", err ? err : "done");
-    if (!err)
-        json_object_object_add(result, "found", found);
-    save(RUN "/scan", result);
+    json_object *found = json_object_new_object();
+    const char *err = radio_scan(found, NULL, 0);
+    save_scan(found, err);
     close(lock);
     _exit(0);
 }
 static void status(void) {
     // Never infer a running daemon from a stale snapshot after a crash.
-    int fd = open(RUN "/daemon.lock", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    bool running = fd >= 0 && flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK;
-    if (fd >= 0)
-        close(fd);
+    bool running = locked(RUN "/daemon.lock");
     json_object *o = running ? json_object_from_file(RUN "/state") : NULL;
     if (!o)
         o = json_object_new_object();
@@ -160,13 +252,15 @@ static void status(void) {
     for (int i = 0; drivers[i]; i++) {
         const struct driver *driver = drivers[i];
         json_object *description = json_object_new_object(), *fields = json_object_new_array();
+        json_object_object_add(description, "passive",
+                               json_object_new_boolean(driver->decode != NULL));
         putstr(description, "model", driver->model);
         putstr(description, "manufacturer", driver->manufacturer);
         for (const struct field *f = driver->fields; f->key; f++) {
             json_object *field = json_object_new_object();
             putstr(field, "key", f->key);
             putstr(field, "label", f->label);
-            putstr(field, "unit", f->unit);
+            putstr(field, "unit", f->unit ? f->unit : "");
             json_object_array_add(fields, field);
         }
         json_object_object_add(description, "fields", fields);
@@ -177,6 +271,23 @@ static void status(void) {
     if (items) {
         for (size_t i = 0; i < json_object_array_length(items); i++) {
             json_object *item = json_object_array_get_idx(items, i);
+            json_object *seen = json_object_object_get(item, "seen_ms");
+            if (seen) {
+                putnum(item, "seen_age", (ms() - json_object_get_int64(seen)) / 1000);
+                json_object_object_del(item, "seen_ms");
+            }
+            json_object *readings = json_object_object_get(item, "readings");
+            if (readings) {
+                json_object_object_foreach(readings, k, v) {
+                    (void)k;
+                    int64_t ago = ms() - json_object_get_int64(json_object_object_get(v, "at"));
+                    putnum(v, "age", ago / 1000);
+                    if (ago >=
+                        3000LL * json_object_get_int(json_object_object_get(item, "interval")))
+                        json_object_object_add(v, "expired", json_object_new_boolean(true));
+                    json_object_object_del(v, "at");
+                }
+            }
             json_object *last = json_object_object_get(item, "last_ms");
             if (!last)
                 continue;

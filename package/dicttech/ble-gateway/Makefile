@@ -2,7 +2,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ble-gateway
-PKG_VERSION:=1.0.0
+PKG_VERSION:=1.1.0
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-only
 
@@ -12,7 +12,7 @@ define Package/ble-gateway
   SECTION:=net
   CATEGORY:=Network
   TITLE:=BGAPI Bluetooth LE sensor gateway
-  DEPENDS:=+libuci +libjson-c +libmosquitto-ssl +ca-bundle +rpcd
+  DEPENDS:=+libopenssl +libuci +libjson-c +libmosquitto-ssl +ca-bundle +rpcd
 endef
 
 define Package/ble-gateway/conffiles
@@ -21,7 +21,7 @@ endef
 
 define Build/Compile
 	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -Wall -Wextra -o $(PKG_BUILD_DIR)/ble-gateway \
-		$(PKG_BUILD_DIR)/*.c $(TARGET_LDFLAGS) -luci -ljson-c -lmosquitto
+		$(PKG_BUILD_DIR)/*.c $(TARGET_LDFLAGS) -luci -ljson-c -lmosquitto -lcrypto
 endef
 
 define Package/ble-gateway/install

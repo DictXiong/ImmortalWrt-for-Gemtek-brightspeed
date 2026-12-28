@@ -27,6 +27,13 @@ DEVICE = """config device 'desk'
  option address '02:00:00:00:00:AB'
  option interval '60'
 """
+MI = DEVICE.replace("lywsd03mmc", "mibeacon")
+BT = DEVICE.replace("lywsd03mmc", "bthome")
+# Independent AESCCM fixtures, synthetic key bytes 0..15, tag length 4.
+MI_TH = "1695fe58595b0501ab000000000279a5707fe3fc401000009f653013"
+MI_BAT = "1695fe58595b0502ab000000000227309205100000f8bf19ac"
+BT_TH = "16d2fc41a69fad94ceac839201000000bff756c7"
+BT_V = "16d2fc41b2a1083a8b6f83020000005b668655"
 MAC = bytes.fromhex("ab000000000200")
 SECOND = bytes.fromhex("02000000000201")
 HANDLE = b"\x07"
@@ -193,7 +200,8 @@ class Gateway(unittest.TestCase):
                 dict(
                     address="02:00:00:00:00:AB",
                     address_type="public",
-                    driver="lywsd03mmc",
+                    driver="mibeacon",
+                    encrypted=True,
                     rssi=-56,
                 )
             ],
@@ -202,6 +210,143 @@ class Gateway(unittest.TestCase):
         result["at"] -= 121
         (self.root / "scan").write_text(json.dumps(result))
         self.assertNotIn("scan", self.rpc("status"))
+
+    def begin_scan(self):
+        self.hello()
+        self.answer(5, 6, bytes.fromhex("0010001000"))
+        self.answer(5, 3, b"\x01\x02")
+
+    def advertise(self, raw, addr=MAC, kind=1):
+        ad = bytes.fromhex(raw)
+        data = bytes([len(ad)]) + ad
+        prefix = bytearray({0: 18, 1: 17, 2: 26}[kind])
+        prefix[1:8] = addr
+        prefix[13 if kind == 1 else 9] = 200
+        self.event(5, kind, prefix + bytes([len(data)]) + data)
+
+    def key(self):
+        f = self.root / "ble-gateway.0200000000ab_p.key"
+        f.write_text(bytes(range(16)).hex() + "\n")
+        f.chmod(0o600)
+        return f
+
+    def test_mibeacon_and_bthome_one_window(self):
+        self.key()
+        second = (
+            DEVICE.replace("desk", "other")
+            .replace("AB", "02")
+            .replace("lywsd03mmc", "bthome")
+        )
+        self.start(HEADER + MI + second + " option address_type 'random'\n")
+        self.begin_scan()
+        self.assertEqual(self.rpc("scan")["result"], "started")
+        self.advertise(MI_TH, kind=0)
+        self.advertise(MI_TH)
+        self.advertise(MI_BAT)
+        self.advertise(MI_TH)
+        self.advertise("16d2fc40000a020000", MAC)
+        self.advertise("16d2fc40000a020000", SECOND[:6] + b"\x00")
+        for _ in range(2):
+            self.advertise(
+                "16d2fc40000a02c2fe02100903c01204138a01053930000ca50b1501", SECOND, 2
+            )
+        self.answer(5, 5)
+        self.finish()
+        a, b = self.state()
+        self.assertEqual((a["reports"], a["accepted"], a["duplicates"]), (4, 2, 2))
+        self.assertEqual(a["last_sample"]["temperature"], -6.1)
+        self.assertEqual(a["last_sample"]["humidity"], 47.5)
+        self.assertEqual(a["last_sample"]["battery"], 84)
+        self.assertNotIn("battery_mv", a["last_sample"])
+        self.assertEqual((b["reports"], b["accepted"], b["duplicates"]), (2, 1, 1))
+        for k, v in dict(
+            temperature=-3.18,
+            temperature_aux=23.2,
+            humidity=48,
+            pressure=1008.83,
+            illuminance=123.45,
+            battery_mv=2981,
+            battery_low=1,
+        ).items():
+            self.assertEqual(b["last_sample"][k], v)
+        self.assertNotIn(
+            bytes(range(16)).hex(), str(self.state()) + str(self.rpc("status"))
+        )
+
+    def test_bthome_authenticated_split_and_repeat(self):
+        self.key()
+        self.start(HEADER + BT + " option bindkey_file '1'\n")
+        self.begin_scan()
+        self.advertise(BT_TH)
+        self.advertise(BT_V)
+        self.advertise(BT_TH)
+        self.answer(5, 5)
+        self.finish()
+        d = self.state()[0]
+        self.assertEqual((d["accepted"], d["duplicates"]), (2, 1))
+        for k, v in dict(
+            temperature=-3.18, humidity=48, battery=70, battery_mv=2981
+        ).items():
+            self.assertEqual(d["last_sample"][k], v)
+
+    def test_passive_fail_closed(self):
+        for dev, packet, problem in [
+            (MI, MI_TH, "key_file"),
+            (MI, MI_TH[:-2] + "12", "authentication"),
+            (MI, "1695fe50595b0501ab00000000020d1004c3ffdb01", "plaintext_rejected"),
+            (MI, MI_TH.replace("ab00", "ac00"), "address"),
+            (BT, BT_TH, "key_required"),
+            (BT + " option bindkey_file '1'\n", "16d2fc400164", "plaintext_rejected"),
+            (BT + " option bindkey_file '1'\n", BT_TH[:-2] + "00", "authentication"),
+            (BT, "16d2fc4002c2fe03", "unsupported_data"),
+            (BT, "16d2fc400165", "unsupported_data"),
+        ]:
+            with self.subTest(problem=problem):
+                if problem != "key_file":
+                    self.key()
+                self.start(HEADER + dev)
+                self.begin_scan()
+                self.advertise(packet)
+                self.answer(5, 5)
+                self.finish()
+                d = self.state()[0]
+                self.assertEqual(d["error"], problem)
+                self.assertEqual(d["accepted"], 0)
+                self.assertNotIn("last_sample", d)
+
+    def test_key_permissions_and_malformed_key(self):
+        for case in ("mode", "size", "hex", "symlink"):
+            with self.subTest(case=case):
+                f = self.key()
+                if case == "mode":
+                    f.chmod(0o644)
+                elif case == "symlink":
+                    f.rename(self.root / "other")
+                    f.symlink_to(self.root / "other")
+                else:
+                    f.write_text("z" * 32 if case == "hex" else "0" * 31)
+                self.start(HEADER + MI)
+                self.begin_scan()
+                self.advertise(MI_TH)
+                self.answer(5, 5)
+                self.finish()
+                self.assertEqual(self.state()[0]["error"], "key_file")
+
+    def test_mixed_mode_only_connects_explicit_gatt(self):
+        self.start(
+            HEADER
+            + MI
+            + DEVICE.replace("desk", "gatt").replace("AB", "02")
+            + " option address_type 'random'\n"
+        )
+        self.begin_scan()
+        self.advertise(MI_TH)
+        self.answer(5, 5)
+        self.reading(SECOND)
+        self.finish()
+        a, b = self.state()
+        self.assertEqual(a["error"], "key_file")
+        self.assertEqual(b["status"], "online")
 
     def reading(self, addr=MAC, case="ok"):
         self.hello()
@@ -356,6 +501,24 @@ class Gateway(unittest.TestCase):
                 for v in live.values():
                     self.assertEqual(v["state_topic"], topic)
                     self.assertEqual(v["expire_after"], 180)
+            with subscriber(port) as stream:
+                self.assertEqual(messages(stream, 3, True), live)
+                self.key()
+                self.start(config + MI)
+                self.begin_scan()
+                self.advertise(MI_TH)
+                self.answer(5, 5)
+                self.finish()
+                self.assertEqual(self.state()[0]["mqtt"], "ok")
+                data = messages(stream, 5, False)
+                self.assertEqual(data[topic], self.state()[0]["last_sample"])
+                for field in ("temperature", "humidity"):
+                    cfg = data[
+                        f"homeassistant/sensor/ble_0200000000ab_p_{field}/config"
+                    ]
+                    self.assertEqual(cfg["state_topic"], topic + "/" + field)
+                    self.assertEqual(data[cfg["state_topic"]], data[topic][field])
+                self.assertNotIn("battery", data[topic])
         finally:
             server.terminate()
             server.wait(timeout=3)
