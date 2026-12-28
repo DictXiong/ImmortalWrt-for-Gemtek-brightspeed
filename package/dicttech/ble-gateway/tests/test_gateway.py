@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Run a TEST_PTY build against a fake NCP and a loopback-only Mosquitto."""
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shlex
+import socket
+import struct
+import subprocess
+import tempfile
+import termios
+import time
+import unittest
+import uuid
+
+COMMAND = shlex.split(os.environ["BLE_TEST_COMMAND"])
+DEFAULT = (Path(__file__).resolve().parents[1] / "files/ble_gateway").read_text()
+HEADER = "config gateway 'main'\n option enabled '1'\n"
+DEVICE = """config device 'desk'
+ option name 'Desk'
+ option driver 'lywsd03mmc'
+ option address '02:00:00:00:00:AB'
+ option interval '60'
+"""
+MAC = bytes.fromhex("ab000000000200")
+SECOND = bytes.fromhex("02000000000201")
+HANDLE = b"\x07"
+SERVICE = bytes.fromhex("31005000")
+CHARACTERISTIC = bytes.fromhex("3700")
+# BGAPI carries all 128 bits in little endian, including the node.
+SERVICE_UUID = uuid.UUID("ebe0ccb0-7a0a-4b0c-8a1a-6ff2997da3a6").bytes[::-1]
+VALUE_UUID = uuid.UUID("ebe0ccc1-7a0a-4b0c-8a1a-6ff2997da3a6").bytes[::-1]
+
+
+def packet(cls, code, data, kind=32):
+    return bytes([kind, len(data), cls, code]) + data
+
+
+def mqtt_frame(stream):
+    kind = stream.read(1)[0]
+    length = 0
+    for shift in (0, 7, 14, 21):
+        b = stream.read(1)[0]
+        length |= (b & 127) << shift
+        if b < 128:
+            break
+    return kind, stream.read(length)
+
+
+@contextlib.contextmanager
+def subscriber(port):
+    with (
+        socket.create_connection(("127.0.0.1", port), timeout=3) as sock,
+        sock.makefile("rb") as stream,
+    ):
+        sock.sendall(b"\x10\x11\x00\x04MQTT\x04\x02\x00\x1e\x00\x05check")
+        assert mqtt_frame(stream) == (32, b"\x00\x00")
+        sock.sendall(b"\x82\x06\x00\x01\x00\x01#\x00")
+        assert mqtt_frame(stream) == (144, b"\x00\x01\x00")
+        yield stream
+
+
+def messages(stream, count, retained):
+    result = {}
+    for _ in range(count):
+        flags, data = mqtt_frame(stream)
+        assert flags == 0x30 + int(retained)
+        size = int.from_bytes(data[:2], "big")
+        result[data[2 : 2 + size].decode()] = json.loads(data[2 + size :])
+    return result
+
+
+class Gateway(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.m, self.s = pty.openpty()
+        self.addCleanup(os.close, self.m)
+        self.addCleanup(os.close, self.s)
+        self.orig = termios.tcgetattr(self.s)
+        self.options = dict(
+            cwd=self.root, env=dict(os.environ, PTY=os.ttyname(self.s), ONCE="1")
+        )
+
+    def answer(self, cls, code, data=b"", reply=b"\0\0"):
+        expected = packet(cls, code, data)
+        self.assertTrue(select.select([self.m], [], [], 4)[0], (cls, code))
+        self.assertEqual(os.read(self.m, 100), expected)
+        os.write(self.m, packet(cls, code, reply))
+
+    def event(self, cls, code, data):
+        os.write(self.m, packet(cls, code, data, 160))
+
+    def hello(self):
+        self.answer(1, 0)
+        self.answer(1, 27, reply=bytes.fromhex("00000400020001005601") + bytes(8))
+
+    def rpc(self, method):
+        return json.loads(
+            subprocess.check_output(
+                COMMAND + ["call", method], **self.options, timeout=3
+            )
+        )
+
+    def start(self, config=HEADER + DEVICE):
+        (self.root / "ble_gateway").write_text(config)
+        self.p = subprocess.Popen(
+            COMMAND + ["run"],
+            **self.options,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        if self.p.poll() is None:
+            self.p.kill()
+            self.p.communicate()
+
+    def restored(self):
+        self.assertEqual(termios.tcgetattr(self.s), self.orig)
+        self.assertFalse(select.select([self.m], [], [], 0)[0])
+
+    def finish(self, status=0):
+        out, err = self.p.communicate(timeout=5)
+        self.assertEqual(self.p.returncode, status, err)
+        self.assertNotIn(b"fixture-only", out + err)
+        self.restored()
+
+    def state(self):
+        return json.loads((self.root / "state").read_text())["devices"]
+
+    def test_default_and_invalid_config_never_open_uart(self):
+        self.start(DEFAULT)
+        self.finish()
+        result = self.rpc("status")
+        self.assertFalse(result["running"])
+        self.assertEqual(
+            [f["key"] for f in result["drivers"]["lywsd03mmc"]["fields"]],
+            ["temperature", "humidity", "battery_mv"],
+        )
+        for invalid in (
+            HEADER,
+            HEADER + DEVICE.replace("60", "59"),
+            HEADER + DEVICE.replace("AB", "GG"),
+            HEADER + DEVICE.replace("lywsd03mmc", "unknown"),
+            HEADER + DEVICE + DEVICE.replace("desk", "other"),
+            HEADER + " option topic 'home/#'\n" + DEVICE,
+            HEADER + " option discovery '1'\n" + DEVICE,
+        ):
+            self.start(invalid)
+            self.finish(1)
+
+    def test_scan_is_passive_exclusive_and_expires(self):
+        self.assertEqual(self.rpc("scan")["result"], "started")
+        self.hello()
+        self.answer(5, 6, bytes.fromhex("0010001000"))
+        self.answer(5, 3, b"\x01\x02")
+        self.assertEqual(self.rpc("scan")["result"], "busy")
+        for addr, ad in [
+            (MAC, "081695fe58505b0501"),
+            (MAC, "081695fe58505b0501"),
+            (SECOND, "081695fe5850890401"),
+            (SECOND, "091695fe"),
+        ]:
+            data = bytes.fromhex(ad)
+            self.event(
+                5,
+                1,
+                b"\0"
+                + addr
+                + bytes(5)
+                + b"\xc8"
+                + bytes(3)
+                + bytes([len(data)])
+                + data,
+            )
+        self.answer(5, 5)
+        for _ in range(50):
+            result = self.rpc("status").get("scan")
+            if result:
+                break
+            time.sleep(0.03)
+        self.assertEqual(
+            list(result["found"].values()),
+            [
+                dict(
+                    address="02:00:00:00:00:AB",
+                    address_type="public",
+                    driver="lywsd03mmc",
+                    rssi=-56,
+                )
+            ],
+        )
+        self.restored()
+        result["at"] -= 121
+        (self.root / "scan").write_text(json.dumps(result))
+        self.assertNotIn("scan", self.rpc("status"))
+
+    def reading(self, addr=MAC, case="ok"):
+        self.hello()
+        if case == "denied":
+            self.answer(6, 4, addr + b"\x01", b"\x0f\0\xff")
+            return
+        self.answer(6, 4, addr + b"\x01", bytes(2) + HANDLE)
+        self.event(
+            6, 0, (SECOND if case == "peer" else addr) + b"\x01" + HANDLE + b"\xff\xff"
+        )
+        if case != "peer":
+            self.answer(9, 2, HANDLE + b"\x10" + SERVICE_UUID)
+            if case == "lost":
+                self.event(6, 1, b"\x13\x10" + HANDLE)
+                return
+            self.event(
+                9,
+                1,
+                HANDLE
+                + SERVICE
+                + b"\x10"
+                + (VALUE_UUID if case == "uuid" else SERVICE_UUID),
+            )
+            self.event(9, 6, HANDLE + bytes(2))
+            if case != "uuid":
+                self.answer(9, 4, HANDLE + SERVICE + b"\x10" + VALUE_UUID)
+                self.event(9, 2, HANDLE + CHARACTERISTIC + b"\x10\x10" + VALUE_UUID)
+                self.event(9, 6, HANDLE + bytes(2))
+                self.answer(9, 5, HANDLE + CHARACTERISTIC + b"\1")
+                value = struct.pack(
+                    "<hBH", -318, 102 if case == "invalid" else 48, 2981
+                )
+                self.event(
+                    9, 4, HANDLE + CHARACTERISTIC + bytes.fromhex("1b000005") + value
+                )
+                self.event(9, 6, HANDLE + bytes(2))
+                self.answer(9, 5, HANDLE + CHARACTERISTIC + b"\0")
+                self.event(9, 6, HANDLE + bytes(2))
+        self.answer(6, 5, HANDLE)
+        self.event(6, 1, b"\x16\x10" + HANDLE)
+
+    def test_errors_never_publish(self):
+        for case in ("peer", "denied", "uuid", "lost", "invalid"):
+            with self.subTest(case=case):
+                self.start()
+                self.reading(case=case)
+                self.finish()
+                (item,) = self.state()
+                self.assertEqual(item["status"], "offline")
+                self.assertNotIn("last_sample", item)
+
+    def test_two_devices_and_status(self):
+        self.start(
+            HEADER
+            + DEVICE
+            + DEVICE.replace("desk", "shelf").replace("AB", "02")
+            + " option address_type 'random'\n"
+        )
+        self.reading(case="lost")
+        self.hello_pending()
+        self.assertEqual(self.rpc("scan")["result"], "busy")
+        state = self.rpc("status")
+        self.assertTrue(state["running"])
+        self.assertEqual(state["devices"][0]["status"], "offline")
+        self.reading(SECOND)
+        self.finish()
+        first, second = self.state()
+        self.assertEqual(first["error"], "service")
+        self.assertEqual(second["id"], "020000000002_r")
+        self.assertEqual(second["mqtt"], "disabled")
+        self.assertEqual(second["last_sample"]["temperature"], -3.18)
+
+    def hello_pending(self):
+        self.assertTrue(select.select([self.m], [], [], 3)[0])
+
+    def test_broker_unavailable_and_unsafe_password_file(self):
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1", 0))
+            config = (
+                HEADER
+                + " option host '127.0.0.1'\n option port '%s'\n"
+                % closed.getsockname()[1]
+            )
+            self.start(config + DEVICE)
+            self.reading()
+            self.finish()
+            self.assertEqual(self.state()[0]["mqtt"], "transport")
+            pw = self.root / "mqtt.password"
+            pw.write_text("fixture-only")
+            pw.chmod(0o644)
+            self.start(
+                config
+                + " option username 'sensor'\n option password_file '1'\n"
+                + DEVICE
+            )
+            self.reading()
+            self.finish()
+            self.assertEqual(self.state()[0]["mqtt"], "credentials")
+
+    def test_real_mqtt_and_discovery(self):
+        with socket.socket() as temp:
+            temp.bind(("127.0.0.1", 0))
+            port = temp.getsockname()[1]
+        conf = self.root / "broker.conf"
+        conf.write_text(
+            f"listener {port} 127.0.0.1\nallow_anonymous true\npersistence false\n"
+        )
+        server = subprocess.Popen(
+            [os.getenv("MOSQUITTO", "mosquitto"), "-c", str(conf)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            for _ in range(100):
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                    break
+                except OSError:
+                    time.sleep(0.02)
+            pw = self.root / "mqtt.password"
+            pw.write_text("fixture-only\n")
+            pw.chmod(0o600)
+            config = (
+                HEADER
+                + f""" option host '127.0.0.1'
+ option port '{port}'
+ option username 'sensor'
+ option password_file '1'
+ option tls '0'
+ option discovery '1'
+"""
+            )
+            with subscriber(port) as stream:
+                self.start(config + DEVICE)
+                self.reading()
+                self.finish()
+                (item,) = self.state()
+                self.assertEqual(item["mqtt"], "ok")
+                live = messages(stream, 4, False)
+                topic = "ble/0200000000ab_p/state"
+                self.assertEqual(live.pop(topic), item["last_sample"])
+                self.assertEqual(item["last_sample"]["humidity"], 48)
+                self.assertEqual(item["last_sample"]["battery_mv"], 2981)
+                self.assertNotIn("fixture-only", str(live) + str(item))
+            with subscriber(port) as stream:
+                retained = messages(stream, 3, True)
+                self.assertEqual(retained, live)
+                self.assertEqual(
+                    {v["device_class"] for v in live.values()},
+                    {"temperature", "humidity", "voltage"},
+                )
+                for v in live.values():
+                    self.assertEqual(v["state_topic"], topic)
+                    self.assertEqual(v["expire_after"], 180)
+        finally:
+            server.terminate()
+            server.wait(timeout=3)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

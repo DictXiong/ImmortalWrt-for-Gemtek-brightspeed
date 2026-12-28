@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "gateway.h"
+#include <stdio.h>
 
 // MiBeacon product 0x055b. No decryption or bind key is needed for GATT.
 static bool matches(const byte *ad, int len) {
@@ -21,7 +22,9 @@ static const char *read_sample(int fd, json_object *sample) {
     int t = (int16_t)u16(value), rh = value[2], mv = u16(value + 3);
     if (t < -5000 || t > 8000 || rh > 100 || mv < 1000 || mv > 4000)
         return "invalid_reading";
-    json_object_object_add(sample, "temperature", json_object_new_double(t / 100.0));
+    char exact[16];
+    snprintf(exact, sizeof(exact), "%.2f", t / 100.0);
+    json_object_object_add(sample, "temperature", json_object_new_double_s(t / 100.0, exact));
     putnum(sample, "humidity", rh);
     putnum(sample, "battery_mv", mv);
     return NULL;

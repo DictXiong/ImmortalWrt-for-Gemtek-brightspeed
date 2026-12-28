@@ -15,22 +15,26 @@ const labels = {
 };
 
 function table(headers, rows) {
-	return E('table', { 'class': 'table' }, [
+	return E('div', { 'style': 'overflow-x:auto' }, [ E('table', { 'class': 'table' }, [
 		E('tr', { 'class': 'tr table-titles' }, headers.map(h => E('th', { 'class': 'th' }, [ h ]))),
 		...rows.map(cells => E('tr', { 'class': 'tr' },
 			cells.map(c => E('td', { 'class': 'td' }, [ c ]))))
-	]);
+	]) ]);
 }
 
 function readings(s) {
-	return (s.devices || []).map(d => {
+	const rows = (s.devices || []).map(d => {
 		const v = d.last_sample;
 		const result = (labels[d.status] || d.status) + (d.error ? ' (' + d.error + ')' : '');
-		return [ d.name, d.id, result,
-			v ? new Date(v.timestamp * 1000).toLocaleString() : '—',
-			v ? v.temperature.toFixed(2) + ' °C' : '—',
-			v ? v.humidity + ' %' : '—', v ? v.battery_mv + ' mV' : '—', d.mqtt || '—' ];
+		const fields = (s.drivers[d.driver] || {}).fields || [];
+		const values = fields.filter(f => v && v[f.key] != null).map(f => {
+			const value = f.key === 'temperature' ? v[f.key].toFixed(2) : v[f.key];
+			return E('div', {}, [ _(f.label), ' ', value, ' ', f.unit ]);
+		});
+		return [ d.name, d.id, result, v ? new Date(v.timestamp * 1000).toLocaleString() : '—',
+			values.length ? E('div', {}, values) : '—', d.mqtt || '—' ];
 	});
+	return table([ _('Name'), _('ID'), _('Status'), _('Last success'), _('Measurements'), 'MQTT' ], rows);
 }
 
 function addDevice(m, device) {
@@ -50,8 +54,7 @@ function addDevice(m, device) {
 function panel(m, s, busy) {
 	const nodes = [ E('h3', {}, [ _('Last readings') ]) ];
 	if (s.running)
-		nodes.push(table([ _('Name'), _('ID'), _('Status'), _('Last success'), _('Temperature'),
-			_('Humidity'), _('Battery voltage'), 'MQTT' ], readings(s)));
+		nodes.push(readings(s));
 	else
 		nodes.push(E('p', {}, [ _('Polling is stopped.') ]));
 	nodes.push(E('h3', {}, [ _('Nearby sensors') ]));
@@ -119,8 +122,9 @@ return view.extend({
 		o = devices.option(form.Value, 'name', _('Name'));
 		o.datatype = 'maxlength(64)';
 		o = devices.option(form.ListValue, 'driver', _('Driver'));
-		o.value('lywsd03mmc', 'Xiaomi LYWSD03MMC');
-		o.default = 'lywsd03mmc';
+		for (const [ id, driver ] of Object.entries(data[1].drivers))
+			o.value(id, driver.manufacturer + ' ' + driver.model);
+		o.default = Object.keys(data[1].drivers)[0];
 		o.rmempty = false;
 		const address = devices.option(form.Value, 'address', _('Address'));
 		address.rmempty = false;
@@ -142,18 +146,19 @@ return view.extend({
 		o.rmempty = false;
 
 		return m.render().then(formNode => {
-			let until = 0;
+			let until = 0, latest = data[1];
 			const info = E('div', {}, panel(m, data[1], false));
 			const button = E('button', { 'type': 'button', 'class': 'btn cbi-button-action',
 				'disabled': m.readonly || null,
-				'click': ui.createHandlerFn(this, () => scan().then(reply => {
+				'click': () => scan().then(reply => {
 					if (reply.result !== 'started')
 						return ui.addNotification(null, E('p', {}, [ _('Radio busy or unavailable. Try again shortly.') ]));
 					until = Date.now() + 22000;
 					button.disabled = true;
-					dom.content(info, panel(m, { running: false }, true));
-				})) }, [ _('Scan for 13 seconds') ]);
+					dom.content(info, panel(m, Object.assign({}, latest, { scan: null }), true));
+				}).catch(err => ui.addNotification(null, E('p', {}, [ err.message ]))) }, [ _('Scan for 13 seconds') ]);
 			poll.add(() => status().then(state => {
+				latest = state;
 				if (state.scan || Date.now() > until)
 					until = 0;
 				button.disabled = m.readonly || !!until;

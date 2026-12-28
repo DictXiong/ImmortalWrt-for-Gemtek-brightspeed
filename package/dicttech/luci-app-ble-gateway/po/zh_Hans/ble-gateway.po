@@ -147,3 +147,6 @@ msgstr "蓝牙模块忙或不可用，请稍后重试。"
 
 msgid "Scan for 13 seconds"
 msgstr "扫描 13 秒"
+
+msgid "Measurements"
+msgstr "测量值"

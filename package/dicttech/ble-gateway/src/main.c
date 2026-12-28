@@ -147,13 +147,32 @@ static int scan(void) {
     _exit(0);
 }
 static void status(void) {
-    int lock = acquire(RUN "/daemon.lock");
-    json_object *o = lock < 0 ? json_object_from_file(RUN "/state") : NULL;
-    if (lock >= 0)
-        close(lock);
+    // Never infer a running daemon from a stale snapshot after a crash.
+    int fd = open(RUN "/daemon.lock", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    bool running = fd >= 0 && flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK;
+    if (fd >= 0)
+        close(fd);
+    json_object *o = running ? json_object_from_file(RUN "/state") : NULL;
     if (!o)
         o = json_object_new_object();
-    json_object_object_add(o, "running", json_object_new_boolean(lock < 0));
+    json_object_object_add(o, "running", json_object_new_boolean(running));
+    json_object *catalog = json_object_new_object();
+    for (int i = 0; drivers[i]; i++) {
+        const struct driver *driver = drivers[i];
+        json_object *description = json_object_new_object(), *fields = json_object_new_array();
+        putstr(description, "model", driver->model);
+        putstr(description, "manufacturer", driver->manufacturer);
+        for (const struct field *f = driver->fields; f->key; f++) {
+            json_object *field = json_object_new_object();
+            putstr(field, "key", f->key);
+            putstr(field, "label", f->label);
+            putstr(field, "unit", f->unit);
+            json_object_array_add(fields, field);
+        }
+        json_object_object_add(description, "fields", fields);
+        json_object_object_add(catalog, driver->id, description);
+    }
+    json_object_object_add(o, "drivers", catalog);
     json_object *items = json_object_object_get(o, "devices");
     if (items) {
         for (size_t i = 0; i < json_object_array_length(items); i++) {

@@ -255,8 +255,11 @@ static const char *transaction(struct device *d, json_object *data) {
     const char *path = "/dev/ttyS1";
     FILE *board = fopen("/tmp/sysinfo/board_name", "r");
     char name[64];
-    bool supported =
-        board && fgets(name, sizeof(name), board) && !strcmp(name, "gemtek,w1700k-ubi\n");
+    bool supported = board && fgets(name, sizeof(name), board);
+    if (supported) {
+        name[strcspn(name, "\r\n")] = 0;
+        supported = !strcmp(name, "gemtek,w1700k-ubi");
+    }
     if (board)
         fclose(board);
     if (!supported)
@@ -267,7 +270,8 @@ static const char *transaction(struct device *d, json_object *data) {
     int fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0)
         return "uart";
-    struct termios old, now, check;
+    // musl may leave the trailing control characters beyond the kernel ABI untouched.
+    struct termios old = {0}, now, check = {0};
     if (flock(fd, LOCK_EX | LOCK_NB) || tcgetattr(fd, &old) || ioctl(fd, TIOCEXCL) < 0) {
         close(fd);
         return "busy";
