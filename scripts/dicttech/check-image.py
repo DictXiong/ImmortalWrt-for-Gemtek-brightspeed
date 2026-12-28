@@ -235,6 +235,15 @@ def check_tree(blob, layout, *, device='xr1710g', current=False):
     require(all(nodes.get(path, {}).get('status', b'okay\0') in {b'okay\0', b'ok\0'}
                 for path in ('/', '/soc', i2c, monitors[0])),
             'I2C0 NCT7802 monitor or its controller is disabled')
+    if current:
+        rtd2 = [nodes[path] for path in child_paths(nodes, monitors[0])
+                if path.rsplit('/', 1)[1].split('@')[0] == 'channel' and
+                nodes[path].get('reg') == struct.pack('>I', 2)]
+        if device == 'xr1710g' and layout == 'legacy':
+            require(len(rtd2) == 1 and rtd2[0].get('status') == b'disabled\0',
+                    'XR1710G NCT7802 RTD2 must be disabled')
+        elif device == 'w1701k':
+            require(not rtd2, 'W1701K NCT7802 RTD2 must retain its hardware configuration')
     return {'compatible': compatible, 'partitions': [{'name': name, 'offset': offset, 'size': size, 'read_only': ro}
             for name, offset, size, ro in actual], 'rootdisk_volume': 'fit', 'factory_cell_format': expected_board.split(',')[1] if partition_layout == 'vendor' else layout,
             'i2c_hwmon': {'controller': i2c, 'compatible': binding[0],

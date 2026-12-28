@@ -59,6 +59,8 @@ def device(layout='legacy', old_alias=False):
     nodes['/soc/i2c0@1fbf8000'] = {'compatible': text('airoha,an7581-i2c'),
                                  'reg': cell(0, 0x1fbf8000, 0, 0x100), 'status': text('okay')}
     nodes['/soc/i2c0@1fbf8000/hwmon@2e'] = {'compatible': text('nuvoton,nct7802'), 'reg': cell(0x2e)}
+    if layout == 'legacy':
+        nodes['/soc/i2c0@1fbf8000/hwmon@2e/channel@2'] = {'reg': cell(2), 'status': text('disabled')}
     for name, offset, size, ro in check.PARTITIONS[layout]:
         path = '/soc/nand/partitions/' + name + '@' + format(offset, 'x')
         nodes[path] = {'label': text(name), 'reg': cell(offset, size)}
@@ -244,6 +246,13 @@ class ImageChecks(unittest.TestCase):
         with self.assertRaisesRegex(check.ImageError, 'compatibility'):
             check.check_image(fit(device('legacy'), metadata('ubi')), 'legacy')
 
+    def test_rtd2_follows_the_board(self):
+        nodes = device()
+        del nodes['/soc/i2c0@1fbf8000/hwmon@2e/channel@2']
+        with self.assertRaisesRegex(check.ImageError, 'RTD2'):
+            check.check_tree(tree(nodes), 'legacy', current=True)
+        check.check_tree(tree(nodes), 'legacy')
+
     def test_xr1710g_recovery_follows_layout_for_either_role(self):
         for layout in ('legacy', 'ubi'):
             expected = layout == 'legacy'
@@ -264,6 +273,8 @@ class ImageChecks(unittest.TestCase):
     def check_vendor_layout(self, model):
         board = f'gemtek,{model}-ubi'
         nodes = device('legacy')
+        rtd2 = '/soc/i2c0@1fbf8000/hwmon@2e/channel@2'
+        del nodes[rtd2]
         nodes['/']['compatible'] = text(board) + text('airoha,an7581')
         table = '/soc/nand/partitions'
         for part in ('bootloader@0', 'uenv@200000', 'dsd@400000'):
@@ -286,6 +297,11 @@ class ImageChecks(unittest.TestCase):
                 self.assertTrue(report['boot_recovery'])
                 with self.assertRaisesRegex(check.ImageError, 'FIT boot recovery support'):
                     check.check_image(fit(nodes, meta), 'ubi', device=model, role=role)
+        if model == 'w1701k':
+            nodes[rtd2] = {'reg': cell(2), 'status': text('disabled')}
+            with self.assertRaisesRegex(check.ImageError, 'RTD2'):
+                check.check_tree(tree(nodes), 'ubi', device=model, current=True)
+            del nodes[rtd2]
         with self.assertRaisesRegex(check.ImageError, 'supported device'):
             check.check_image(fit(nodes, meta), 'ubi')
         other = 'w1701k' if model == 'w1700k' else 'w1700k'
