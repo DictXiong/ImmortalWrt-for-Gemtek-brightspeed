@@ -107,10 +107,91 @@ locally to check reception while the service owns it. No clock source is
 configured by this integration. XR1710G and W1701K Full images omit the
 GPS service and page.
 
-The factory BGAPI stack on W1700K HW 1.0 (4.2.1 build 342) supports passive
-BLE scanning. Use a compatible BGAPI client. Applications that expect a
-BlueZ HCI controller use a different interface. This firmware leaves the
-radio firmware intact and starts no Bluetooth service.
+### BLE sensors
+
+Both W1700K images include `ble-gateway` and `luci-app-ble-gateway`. XR1710G
+and W1701K omit both. Polling and MQTT publishing are off by default.
+The MG21 keeps its factory BGAPI firmware (HW 1.0, stack 4.2.1 build 342).
+Stop other clients of `/dev/ttyS1` before using the gateway.
+
+1. In **Services → BLE Gateway**, scan for nearby sensors. A manual scan
+   listens for about 13 seconds even when polling is disabled. It does not
+   connect to advertisers. Results are visible for two minutes.
+2. Verify that the address belongs to your sensor. Add each Xiaomi Mijia
+   Temperature and Humidity Monitor 2 (LYWSD03MMC) once. The driver uses the
+   stock GATT service and notification characteristic. Rotating addresses and
+   alternative firmware with different services require separate support.
+3. Choose a polling interval in seconds, enable polling and save and apply.
+   Leave the broker empty for local monitoring. The service connects to one
+   configured address and address type at a time. Intervals are measured
+   from completion, so a busy radio or an unavailable sensor can delay the next poll.
+4. Check `ubus call ble-gateway status`. A fresh `last_sample.timestamp` confirms
+   collection. A failure leaves the previous timestamp and values intact.
+   A device with no successful reading reports offline after its first failure.
+   A previously seen device expires after three intervals. Polling continues.
+   A manual `ubus call ble-gateway scan` returns immediately. Read the result
+   with the status method. Retry later if the radio is busy.
+
+A minimal **local-only** example for `/etc/config/ble_gateway` follows.
+Replace the synthetic address. Up to 32 sensors are supported. Use a
+stable public or random address, select `public` or `random` accordingly,
+and set each interval to 60–86400 seconds (default 300).
+
+```uci
+config gateway 'main'
+    option enabled '1'
+
+config device 'desk'
+    option driver 'lywsd03mmc'
+    option name 'Desk'
+    option address '02:00:00:00:00:AB'
+    option address_type 'public'
+    option interval '300'
+```
+
+Use `/etc/init.d/ble-gateway restart` after manual changes. With wrtix,
+declare the whole `ble_gateway` UCI package, the required packages and the
+`ble-gateway` service. Set both service enablement and running state and
+restart on UCI or password changes. Changes made only in LuCI can be
+overwritten on the next deployment.
+
+### MQTT consumers
+
+Under `main`, set `host` to the broker hostname. TLS uses the system CA bundle
+and defaults to port 8883. Set `port` to override it. Setting `tls` to `0`
+uses cleartext and defaults to 1883. Use a dedicated account with publish
+access only to the required topics. Set `username` and `password_file '1'`
+to read a single line from `/etc/ble-gateway.password` (root, mode 0600).
+Provision this file through a secret manager and check it after upgrades.
+The file is outside UCI. Access to change the broker must be trusted.
+
+Each successful poll publishes one JSON object at QoS 1 without retention.
+For the example above the default `topic` prefix gives `ble/0200000000ab_p/state`.
+The ID uses the lower-case address without separators and a public or random
+suffix. Treat these identifiers as private. Temperature is in °C, relative
+humidity in percent, battery voltage in mV and the timestamp in Unix seconds.
+
+```json
+{"id":"0200000000ab_p","driver":"lywsd03mmc","timestamp":1780000000,"temperature":21.35,"humidity":47,"battery_mv":2981}
+```
+
+- Telegraf can subscribe to `ble/+/state` with `inputs.mqtt_consumer`. Use
+  `id` and `driver` as tags, `timestamp` as the Unix time key and the three
+  measurements as numeric fields. Match the existing InfluxDB measurement
+  and field names before switching a Grafana dashboard to this source.
+- For Home Assistant enable the MQTT integration and set `discovery '1'`.
+  The gateway retains a sensor config per field under
+  `<discovery_prefix>/sensor/ble_<id>_<field>/config` (default prefix
+  `homeassistant`). The three entities share a device and subscribe to the
+  same sample. After removing a sensor or changing the discovery prefix,
+  clear its old retained config topics with empty retained publications.
+- `mqtt` reports the last publish outcome independently of BLE connectivity.
+  A broker outage drops the sample from MQTT. The next poll tries again
+  with a new reading. QoS 1 can deliver duplicates, so consumers should
+  keep the device ID and sample timestamp.
+
+See the [driver contract and tests](../package/dicttech/ble-gateway/README.md)
+for adding another device.
 
 ## LuCI themes
 
