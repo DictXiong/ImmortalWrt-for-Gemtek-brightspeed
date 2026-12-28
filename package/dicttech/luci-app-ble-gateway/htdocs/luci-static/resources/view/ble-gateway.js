@@ -90,9 +90,7 @@ return view.extend({
 			o.rmempty = false;
 			return o;
 		}
-		const enabled = flag(s, 'enabled', _('Enable polling'), '0');
-		enabled.validate = (sid, v) => v !== '1' || devices.cfgsections().some(id =>
-			active.formvalue(id) === '1') || _('Add and enable at least one device.');
+		flag(s, 'enabled', _('Enable polling'), '0');
 		let o = s.option(form.Value, 'host', _('MQTT broker'), _('Leave empty for local readings only.'));
 		o.datatype = 'host';
 		o = s.option(form.Value, 'port', _('Port'));
@@ -102,7 +100,6 @@ return view.extend({
 		s.option(form.Value, 'username', _('Username'));
 		o = flag(s, 'password_file', _('Use password file'), '0');
 		o.description = _('Read /etc/ble-gateway.password (root, mode 0600). Requires a username.');
-		o.validate = (sid, v) => v !== '1' || !!m.lookupOption('username',sid)[0].formvalue(sid) || _('Username required.');
 		function topic(key, title, initial) {
 			const opt = s.option(form.Value, key, title);
 			opt.default = initial;
@@ -111,14 +108,13 @@ return view.extend({
 			return opt;
 		}
 		topic('topic', _('MQTT topic prefix'), 'ble');
-		o = flag(s, 'discovery', _('Home Assistant discovery'), '0');
-		o.validate = (sid, v) => v !== '1' || !!m.lookupOption('host',sid)[0].formvalue(sid) || _('MQTT broker required.');
+		flag(s, 'discovery', _('Home Assistant discovery'), '0');
 		topic('discovery_prefix', _('Discovery prefix'), 'homeassistant').depends('discovery', '1');
 
 		const devices = m.section(form.TypedSection, 'device', _('Sensors'));
 		devices.anonymous = true;
 		devices.addremove = true;
-		const active = flag(devices, 'enabled', _('Enabled'), '1');
+		flag(devices, 'enabled', _('Enabled'), '1');
 		o = devices.option(form.Value, 'name', _('Name'));
 		o.datatype = 'maxlength(64)';
 		o = devices.option(form.ListValue, 'driver', _('Driver'));
@@ -144,6 +140,21 @@ return view.extend({
 		o.datatype = 'range(60,86400)';
 		o.default = '300';
 		o.rmempty = false;
+
+		// Add/remove also calls m.save(). Check cross-section constraints only
+		// for the final Save or Save & Apply, using the parsed UCI flag values.
+		this.handleSave = () => m.save(() => {
+			const main = uci.get(config, 'main');
+			const entries = uci.sections(config, 'device');
+			if (main.enabled === '1' && !entries.some(d => d.enabled !== '0'))
+				throw new Error(_('Add and enable at least one device.'));
+			if (entries.length > 32)
+				throw new Error(_('At most 32 sensors are supported.'));
+			if (main.password_file === '1' && !main.username)
+				throw new Error(_('Username required.'));
+			if ((main.discovery === '1' || main.username || main.port) && !main.host)
+				throw new Error(_('MQTT broker required.'));
+		});
 
 		return m.render().then(formNode => {
 			let until = 0, latest = data[1];

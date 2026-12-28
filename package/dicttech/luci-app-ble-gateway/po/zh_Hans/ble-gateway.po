@@ -150,3 +150,6 @@ msgstr "扫描 13 秒"
 
 msgid "Measurements"
 msgstr "测量值"
+
+msgid "At most 32 sensors are supported."
+msgstr "最多支持 32 台传感器。"
