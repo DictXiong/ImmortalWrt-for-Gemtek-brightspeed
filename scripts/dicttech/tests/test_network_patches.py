@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # This file was generated entirely by AI.
 # It has not been reviewed line by line by a human.
-"""Compile the patched cfg80211, dnsmasq and Airoha paths on the build host.
+"""Compile the patched cfg80211, dnsmasq, netfilter and Airoha paths on the build host.
 
 Pass the target build directory after package preparation or make world.
 No network devices, system clock changes or root permissions are needed.
@@ -14,6 +14,11 @@ from pathlib import Path
 import shlex
 import subprocess
 import tempfile
+
+
+def teardown_source(source):
+    start = source.index('void flow_offload_teardown(')
+    return source[start:source.index('\n}\n', start) + 3]
 
 
 def wlan_irq_source(source):
@@ -34,6 +39,7 @@ def main():
     tests = Path(__file__).resolve().parent
     backports, = target.glob('linux-airoha_an7581/mac80211-regular/backports-*/net/wireless/nl80211.c')
     npu, = target.glob('linux-airoha_an7581/linux-*/drivers/net/ethernet/airoha/airoha_npu.c')
+    flow = npu.parents[4] / 'net/netfilter/nf_flow_table_core.c'
     leases, = target.glob('dnsmasq-nodhcpv6/dnsmasq-*/src/lease.c')
     source = backports.read_text()
     begin = source.index('static int nl80211_put_mld_signal(')
@@ -47,7 +53,9 @@ def main():
         work = Path(directory)
         (work / 'mld.h').write_text(source[begin:end + 3])
         (work / 'wlan_irq.h').write_text(wlan_irq_source(npu.read_text()))
+        (work / 'flow_teardown.h').write_text(teardown_source(flow.read_text()))
         for name, flags in [
+            ('flow_teardown', ['-I.']),
             ('mlo_signal', ['-I.', '-I', backports.parents[2] / 'include/uapi']),
             ('dnsmasq_clock', ['-DNO_DHCP6', '-I', leases.parent]),
             ('airoha_wlan_irq', ['-I.']),
