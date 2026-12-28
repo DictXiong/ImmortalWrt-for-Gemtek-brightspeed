@@ -1,0 +1,50 @@
+From f1bd249094b16088909c315e0bf790f19d1798f7 Mon Sep 17 00:00:00 2001
+From: Felix Fietkau <nbd@nbd.name>
+Date: Tue, 1 Dec 2026 02:24:27 +0100
+Subject: [PATCH] wifi: mt76: mt7996: give VHT MCS 10 and 11 the power limit of
+ MCS 9
+
+The firmware reads 12 entries per VHT bandwidth from the rate limit
+table and, while the SKU limit is enabled, caps the power of each entry
+at its limit. mt7996_mcu_set_txpower_sku() fills MCS 0 to 9, all that
+struct mt76_power_limits holds, and pads each VHT group with two zero
+bytes. Since the driver enables the SKU limit, entries 10 and 11 of each
+VHT group are thus capped at a power of 0, whatever the regulatory and
+device tree limits are.
+
+Fill both entries with the MCS 9 limit of the same bandwidth. Without a
+device tree table this is the target power, as for every other rate;
+with a table the two rates stay within the limit set for MCS 9.
+
+Fixes: 267424ac63aa ("wifi: mt76: mt7996: enable the SKU power limit table")
+Signed-off-by: Felix Fietkau <nbd@nbd.name>
+
+Adapted to the Full path SKU implementation from mt76 commit
+f1bd249094b16088909c315e0bf790f19d1798f7.
+
+--- a/mt7996/mcu.c
++++ b/mt7996/mcu.c
+@@ -121,7 +121,6 @@
+ #define MT7996_SKU_RATE_HT40_LEN	9
+ #define MT7996_SKU_RATE_VHT_NUM		4
+ #define MT7996_SKU_RATE_VHT_LEN		10
+-#define MT7996_SKU_RATE_VHT_PAD_LEN	2
+ #define MT7996_SKU_RATE_HE_LEN		84
+ #define MT7996_SKU_RATE_EHT_LEN		256
+ 
+@@ -11394,10 +11393,13 @@
+ 	/* ht40 */
+ 	skb_put_data(skb, &la->mcs[1], MT7996_SKU_RATE_HT40_LEN);
+ 
+-	/* vht */
++	/* VHT MCS 10 and 11 use the MCS 9 limit for this bandwidth. */
+ 	for (i = 0; i < MT7996_SKU_RATE_VHT_NUM; i++) {
++		s8 limit = la->mcs[i][MT7996_SKU_RATE_VHT_LEN - 1];
++
+ 		skb_put_data(skb, &la->mcs[i], MT7996_SKU_RATE_VHT_LEN);
+-		skb_put_zero(skb, MT7996_SKU_RATE_VHT_PAD_LEN);
++		skb_put_u8(skb, limit);
++		skb_put_u8(skb, limit);
+ 	}
+ 
+ 	/* he */
