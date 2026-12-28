@@ -1,0 +1,122 @@
+Subject: wifi: mt76: mt7996: release RX pools on early DMA setup errors
+
+Queue iteration uses ndesc to identify initialized queues. Clear it on
+allocation failure and release the page pool on failed WED setup. Reclaim
+previous RX queues when a later allocation fails, before TX NAPI exists.
+Leave the later NPU IRQ and NAPI teardown path intact.
+
+Adapted from YYH2913/openwrt b0fa79b037, patch 0167, for devres rings
+and the local MT7996 NPU probe unwind.
+
+--- a/dma.c
++++ b/dma.c
+@@ -837,12 +837,14 @@
+ 	return frames;
+ }
+ 
++static void mt76_dma_rx_cleanup(struct mt76_dev *dev, struct mt76_queue *q);
++
+ static int
+ mt76_dma_alloc_queue(struct mt76_dev *dev, struct mt76_queue *q,
+ 		     int idx, int n_desc, int bufsize,
+ 		     u32 ring_base)
+ {
+-	int ret, size;
++	int ret = -ENOMEM, size;
+ 
+ 	spin_lock_init(&q->lock);
+ 	spin_lock_init(&q->cleanup_lock);
+@@ -865,22 +867,22 @@
+ 	q->desc = dmam_alloc_coherent(dev->dma_dev, q->ndesc * size,
+ 				      &q->desc_dma, GFP_KERNEL);
+ 	if (!q->desc)
+-		return -ENOMEM;
++		goto error;
+ 
+ 	mt76_dma_queue_magic_cnt_init(dev, q);
+ 	size = q->ndesc * sizeof(*q->entry);
+ 	q->entry = devm_kzalloc(dev->dev, size, GFP_KERNEL);
+ 	if (!q->entry)
+-		return -ENOMEM;
++		goto error;
+ 
+ 	ret = mt76_create_page_pool(dev, q);
+ 	if (ret)
+-		return ret;
++		goto error;
+ 
+ 	mt76_npu_queue_setup(dev, q);
+ 	ret = mt76_wed_dma_setup(dev, q, false);
+ 	if (ret)
+-		return ret;
++		goto free_pool;
+ 
+ 	if (mtk_wed_device_active(&dev->mmio.wed)) {
+ 		if ((mtk_wed_get_rx_capa(&dev->mmio.wed) && mt76_queue_is_wed_rro(q)) ||
+@@ -894,6 +896,16 @@
+ 	mt76_dma_queue_reset(dev, q, !mt76_queue_is_emi(q));
+ 
+ 	return 0;
++
++free_pool:
++	/* WED may have populated the TX-free ring before setup failed. */
++	if (q->queued && mt76_queue_is_rx(dev, q))
++		mt76_dma_rx_cleanup(dev, q);
++	page_pool_destroy(q->page_pool);
++	q->page_pool = NULL;
++error:
++	q->ndesc = 0;
++	return ret;
+ }
+ 
+ static void
+@@ -1171,6 +1183,7 @@
+ 	dev->tx_napi_dev = alloc_netdev_dummy(sizeof(struct mt76_dev *));
+ 	if (!dev->tx_napi_dev) {
+ 		free_netdev(dev->napi_dev);
++		dev->napi_dev = NULL;
+ 		return -ENOMEM;
+ 	}
+ 	priv = netdev_priv(dev->tx_napi_dev);
+--- a/mt7996/dma.c
++++ b/mt7996/dma.c
+@@ -672,7 +672,7 @@
+ 		mt7996_irq_enable(dev, MT_INT_RRO_RX_DONE);
+ }
+ 
+-int mt7996_dma_init(struct mt7996_dev *dev)
++static int mt7996_dma_init_queues(struct mt7996_dev *dev)
+ {
+ 	struct mtk_wed_device *wed = &dev->mt76.mmio.wed;
+ 	struct mtk_wed_device *wed_hif2 = &dev->mt76.mmio.wed_hif2;
+@@ -952,9 +952,28 @@
+ 		}
+ 	}
+ 
+-	ret = mt76_init_queues(dev, mt76_dma_rx_poll);
+-	if (ret < 0)
++	return mt76_init_queues(dev, mt76_dma_rx_poll);
++}
++
++int mt7996_dma_init(struct mt7996_dev *dev)
++{
++	int ret, i;
++
++	ret = mt7996_dma_init_queues(dev);
++	if (ret) {
++		/* No NAPI instance has been registered yet. The PCI error
++		 * path detaches WED and devres owns the ring allocations.
++		 */
++		mt76_for_each_q_rx(&dev->mt76, i) {
++			struct mt76_queue *q = &dev->mt76.q_rx[i];
++
++			mt76_queue_rx_cleanup(dev, q);
++			page_pool_destroy(q->page_pool);
++			q->page_pool = NULL;
++			q->ndesc = 0;
++		}
+ 		return ret;
++	}
+ 
+ 	netif_napi_add_tx(dev->mt76.tx_napi_dev, &dev->mt76.tx_napi,
+ 			  mt7996_poll_tx);
