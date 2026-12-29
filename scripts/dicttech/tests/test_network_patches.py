@@ -30,6 +30,30 @@ def wlan_irq_source(source):
     return source[start:end] + source[callbacks:stop]
 
 
+def ppe_mtu_source(driver):
+    regs = (driver / 'airoha_regs.h').read_text()
+    header = (driver / 'airoha_eth.h').read_text()
+    eth = (driver / 'airoha_eth.c').read_text()
+    ppe = (driver / 'airoha_ppe.c').read_text()
+
+    def section(source, start, end='\n}\n'):
+        begin = source.index(start)
+        return source[begin:source.index(end, begin) + len(end)]
+
+    names = {'PPE1_BASE', 'PPE2_BASE', 'REG_PPE_MTU_BASE', 'REG_PPE_MTU',
+             'FP_EGRESS_MTU_MASK', 'REG_WAN_MTU0', 'WAN_MTU0_MASK'}
+    defines = ''.join(line for line in regs.splitlines(keepends=True)
+                      if line.startswith('#define ') and line.split()[1].split('(')[0] in names)
+    return (defines +
+            section(header, 'enum airoha_gdm_index {', '\n};\n') +
+            section(header, 'enum airoha_dev_flags {', '\n};\n') +
+            section(header, 'static inline bool airoha_is_lan_gdm_dev(') +
+            section(ppe, 'static void airoha_ppe_set_port_mtu(') +
+            section(ppe, 'void airoha_ppe_set_xmit_frame_sizes(') +
+            section(eth, 'static void airoha_dev_set_mtu_active(') +
+            section(eth, 'static int airoha_dev_change_mtu('))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('target', type=Path)
@@ -53,12 +77,14 @@ def main():
         work = Path(directory)
         (work / 'mld.h').write_text(source[begin:end + 3])
         (work / 'wlan_irq.h').write_text(wlan_irq_source(npu.read_text()))
+        (work / 'ppe_mtu.h').write_text(ppe_mtu_source(npu.parent))
         (work / 'flow_teardown.h').write_text(teardown_source(flow.read_text()))
         for name, flags in [
             ('flow_teardown', ['-I.']),
             ('mlo_signal', ['-I.', '-I', backports.parents[2] / 'include/uapi']),
             ('dnsmasq_clock', ['-DNO_DHCP6', '-I', leases.parent]),
             ('airoha_wlan_irq', ['-I.']),
+            ('airoha_ppe_mtu', ['-I.']),
         ]:
             exe = work / name
             subprocess.run([*cc, *flags, tests / f'test_{name}.c', '-o', exe], cwd=work, check=True)
