@@ -1,0 +1,113 @@
+Subject: [PATCH] wifi: mt76: release the RX lock before checking Airoha PPE hits
+
+A PPE bind can poll for completion while the same lock serializes
+other RX queues and TX status. Carry the one-based slot only on the
+accepted original skb, then consume it before passing the batch to
+the network stack. Keep the lookup in the poller's RCU section.
+
+Require a matching netdev and unicast traffic. Preserve the routed
+STA case and the local mac80211 station path invalidation hooks.
+
+Adapted from Yanghan Ye's 9995 in YYH2913/openwrt.
+Origin: https://github.com/YYH2913/openwrt/commit/7f5bb042f27bf3696d828199d083cf57fc0988f2
+---
+--- a/mac80211.c
++++ b/mac80211.c
+@@ -1805,12 +1805,13 @@
+ }
+ 
+ static void mt76_rx_deliver(struct mt76_dev *dev, struct sk_buff *skb,
+-			   struct list_head *list, bool amsdu_more)
++			   struct list_head *list, bool amsdu_more,
++			   bool *ppe_pending)
+ {
+ 	struct ieee80211_sta *sta;
+ 	struct ieee80211_hw *hw;
+ #ifdef CONFIG_MT76_NPU
+-	const struct mt76_rx_status *status = (void *)skb->cb;
++	struct mt76_rx_status *status = (void *)skb->cb;
+ 	struct list_head *last = list->prev;
+ 	u16 foe = status->npu_foe;
+ #endif
+@@ -1821,8 +1822,13 @@
+ 	ieee80211_rx_list(hw, sta, skb, list);
+ #ifdef CONFIG_MT76_NPU
+ 	if (foe && list->prev != last &&
+-	    list_last_entry(list, struct sk_buff, list) == skb)
+-		mt76_npu_check_ppe(dev, skb, foe - 1);
++	    list_last_entry(list, struct sk_buff, list) == skb) {
++		/* mac80211 clears cb before appending to the delivery list.
++		 * Only restore the slot on the original, accepted skb.
++		 */
++		status->npu_foe = foe;
++		*ppe_pending = true;
++	}
+ #endif
+ }
+ 
+@@ -1830,6 +1836,7 @@
+ 		      struct napi_struct *napi)
+ {
+ 	struct sk_buff *skb, *tmp;
++	bool ppe_pending = false;
+ 	LIST_HEAD(list);
+ 
+ 	spin_lock(&dev->rx_lock);
+@@ -1846,7 +1853,7 @@
+ 		}
+ 
+ 		skb_shinfo(skb)->frag_list = NULL;
+-		mt76_rx_deliver(dev, skb, &list, nskb != NULL);
++		mt76_rx_deliver(dev, skb, &list, !!nskb, &ppe_pending);
+ 
+ 		/* subsequent amsdu frames */
+ 		while (nskb) {
+@@ -1858,10 +1865,27 @@
+ 			if (only_monitor)
+ 				status->flag |= RX_FLAG_ONLY_MONITOR;
+ 
+-			mt76_rx_deliver(dev, skb, &list, nskb != NULL);
++			mt76_rx_deliver(dev, skb, &list, !!nskb, &ppe_pending);
+ 		}
+ 	}
+ 	spin_unlock(&dev->rx_lock);
++
++#ifdef CONFIG_MT76_NPU
++	/* A bind may poll the PPE for completion. Keep it outside the
++	 * shared RX/TX status lock and within the caller's RCU section.
++	 */
++	if (ppe_pending) {
++		list_for_each_entry(skb, &list, list) {
++			struct mt76_rx_status *status = (void *)skb->cb;
++			u16 foe = status->npu_foe;
++
++			if (!foe)
++				continue;
++			status->npu_foe = 0;
++			mt76_npu_check_ppe(dev, skb, foe - 1);
++		}
++	}
++#endif
+ 
+ 	if (!napi) {
+ 		netif_receive_skb_list(&list);
+--- a/npu.c
++++ b/npu.c
+@@ -178,12 +178,16 @@
+ 	struct airoha_ppe_dev *ppe_dev;
+ 	struct wireless_dev *wdev = skb->dev ? skb->dev->ieee80211_ptr : NULL;
+ 
+-	if (!wdev || !skb_mac_header_was_set(skb))
++	if (!wdev || wdev->netdev != skb->dev || !skb_mac_header_was_set(skb))
+ 		return;
+ 
+ 	switch (wdev->iftype) {
+ 	case NL80211_IFTYPE_AP:
+ 	case NL80211_IFTYPE_AP_VLAN:
++		/* eth_type_trans() marks bridged unicast as OTHERHOST. */
++		if (skb->pkt_type != PACKET_HOST &&
++		    skb->pkt_type != PACKET_OTHERHOST)
++			return;
+ 		break;
+ 	case NL80211_IFTYPE_STATION:
+ 		/* mac80211 already ran eth_type_trans() on the receiving

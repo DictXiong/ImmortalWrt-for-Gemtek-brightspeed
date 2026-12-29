@@ -38,7 +38,7 @@ typedef uint32_t u32;
 
 struct page { char data[2048]; unsigned int returned; };
 struct skb_shared_info { int nr_frags; struct page *frags[MAX_SKB_FRAGS]; };
-struct wireless_dev { enum nl80211_iftype iftype; bool use_4addr; };
+struct wireless_dev { enum nl80211_iftype iftype; bool use_4addr; struct net_device *netdev; };
 struct net_device { struct wireless_dev *ieee80211_ptr; bool bridged; };
 struct sk_buff {
     struct page *head;
@@ -163,6 +163,7 @@ static void test_ppe(void)
     struct net_device dev = { .ieee80211_ptr = &wdev };
     struct sk_buff skb = { .dev = &dev, .mac_set = true, .pkt_type = PACKET_HOST };
 
+    wdev.netdev = &dev;
     /* Exercise the actual post-mac80211 callback, including byte order. */
 #define CHECK(expected) do { \
     ppe.hits = 0; \
@@ -189,7 +190,13 @@ static void test_ppe(void)
     skb.pkt_type = PACKET_OTHERHOST;
     dev.bridged = true;
     wdev.iftype = NL80211_IFTYPE_AP; CHECK(1);
+    skb.pkt_type = PACKET_MULTICAST; CHECK(0);
+    skb.pkt_type = PACKET_OTHERHOST;
     wdev.iftype = NL80211_IFTYPE_AP_VLAN; CHECK(1);
+    skb.pkt_type = PACKET_BROADCAST; CHECK(0);
+    skb.pkt_type = PACKET_HOST; CHECK(1);
+    wdev.netdev = NULL; CHECK(0);
+    wdev.netdev = &dev;
     mt.active = false; CHECK(0);
     mt.active = true;
     mt.mmio.ppe_dev = NULL; CHECK(0);
@@ -326,6 +333,156 @@ int main(void)
 '''
 
 
+DELIVERY_STUBS = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+typedef uint16_t u16;
+struct mt76_dev { bool rx_lock; };
+struct mt76_rx_status { unsigned flag; u16 npu_foe; };
+struct list_head { struct list_head *prev; struct sk_buff *first; };
+struct sk_buff {
+    struct list_head list;
+    struct sk_buff *next, *frag_list, *replacement;
+    struct mt76_rx_status cb[1];
+    bool drop, more;
+};
+struct sk_buff_head { struct sk_buff *first; };
+struct ieee80211_hw;
+struct ieee80211_sta;
+struct napi_struct { int dummy; };
+#define RX_FLAG_ONLY_MONITOR 1
+#define RX_FLAG_8023 2
+#define RX_FLAG_AMSDU_MORE 4
+#define IEEE80211_SKB_RXCB(s) ((s)->cb)
+#define spin_lock(p) do { assert(!*(p)); *(p) = true; } while (0)
+#define spin_unlock(p) do { assert(*(p)); *(p) = false; } while (0)
+#define skb_shinfo(s) (s)
+#define dev_kfree_skb(s) assert(false)
+#define mt76_check_ccmp_pn(s) assert(dev->rx_lock)
+#define LIST_HEAD(h) struct list_head h = {}
+#define list_last_entry(h, type, m) ((type *)(h)->prev)
+#define list_for_each_entry(s, h, m) for (s = (h)->first; s; s = s->next)
+#define list_for_each_entry_safe(s, tmp, h, m) \
+    for (s = (h)->first; s && ((tmp = s->next), true); s = tmp)
+#define skb_list_del_init(s) ((s)->next = NULL)
+static struct sk_buff *__skb_dequeue(struct sk_buff_head *q)
+{
+    struct sk_buff *s = q->first;
+    if (s) {
+        q->first = s->next;
+        s->next = NULL;
+    }
+    return s;
+}
+
+static struct sk_buff frames[6];
+static int checked, delivered;
+static void mt76_rx_convert(struct mt76_dev *dev, struct sk_buff *s,
+                             struct ieee80211_hw **hw, struct ieee80211_sta **sta)
+{
+    assert(dev->rx_lock);
+    *hw = NULL;
+    *sta = NULL;
+    s->cb->npu_foe = 0;
+}
+static void ieee80211_rx_list(struct ieee80211_hw *hw, struct ieee80211_sta *sta,
+                              struct sk_buff *s, struct list_head *h)
+{
+    assert(!hw && !sta && !!(s->cb->flag & RX_FLAG_AMSDU_MORE) == s->more);
+    if (s->drop)
+        return;
+    if (s->replacement)
+        s = s->replacement;
+    *s->cb = (struct mt76_rx_status){};
+    if (h->prev)
+        list_last_entry(h, struct sk_buff, list)->next = s;
+    else
+        h->first = s;
+    h->prev = &s->list;
+}
+#ifdef CONFIG_MT76_NPU
+static void mt76_npu_check_ppe(struct mt76_dev *dev, struct sk_buff *s, u16 slot)
+{
+    assert(!dev->rx_lock);
+    assert(!delivered && !s->cb->npu_foe);
+    assert((checked == 0 && s == frames && slot == 0) ||
+           (checked == 1 && s == frames + 1 && slot == 10) ||
+           (checked == 2 && s == frames + 4 && slot == 42));
+    checked++;
+}
+#endif
+static void napi_gro_receive(struct napi_struct *napi, struct sk_buff *s)
+{
+    static const int order[] = {0, 1, 5, 4};
+    assert(napi && delivered < 4 && s == frames + order[delivered]);
+    assert(!s->cb->npu_foe);
+    delivered++;
+}
+static void netif_receive_skb_list(struct list_head *h)
+{
+    struct sk_buff *s;
+    struct napi_struct napi;
+    list_for_each_entry(s, h, list)
+        napi_gro_receive(&napi, s);
+}
+'''
+
+DELIVERY_CASES = r'''
+int main(void)
+{
+    for (int mode = 0; mode < 4; mode++) {
+        bool use_napi = mode & 1, learn = mode & 2;
+        struct mt76_dev dev = {};
+        struct napi_struct napi;
+        struct sk_buff_head q = { frames };
+
+        /* A-MSDU, drop, replacement skb, then an unaggregated frame. */
+        for (int i = 0; i < 6; i++)
+            frames[i] = (struct sk_buff){ .cb[0].npu_foe = 43 };
+        frames[0].cb->npu_foe = learn ? 1 : 0;
+        frames[0].frag_list = frames + 1;
+        frames[0].more = true;
+        frames[1].cb->npu_foe = learn ? 11 : 0;
+        frames[4].cb->npu_foe = learn ? 43 : 0;
+        frames[0].next = frames + 2;
+        frames[2].drop = true;
+        frames[2].next = frames + 3;
+        frames[3].replacement = frames + 5;
+        frames[3].next = frames + 4;
+        checked = delivered = 0;
+        mt76_rx_complete(&dev, &q, use_napi ? &napi : NULL);
+        assert(!q.first && !dev.rx_lock && delivered == 4);
+#ifdef CONFIG_MT76_NPU
+        assert(checked == (learn ? 3 : 0));
+#else
+        assert(!checked);
+#endif
+    }
+#ifdef CONFIG_MT76_NPU
+    puts("MT76 RX: delivery, FOE slot lifetime and lock ordering passed");
+#else
+    puts("MT76 RX: delivery without NPU support passed");
+#endif
+}
+'''
+
+
+def test_delivery(root, work):
+    source = (root / 'mac80211.c').read_text()
+    start = source.index('static void mt76_rx_deliver(')
+    end = source.index('void mt76_rx_poll_complete(', start)
+    harness = work / 'delivery.c'
+    harness.write_text(DELIVERY_STUBS + source[start:end] + DELIVERY_CASES)
+    for flags in ([], ['-DCONFIG_MT76_NPU']):
+        binary = work / 'delivery'
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+                        '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+                        *flags, str(harness), '-o', str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+
+
 PROBE_STUBS = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -439,6 +596,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='mt76-npu-rx-') as directory:
         work = pathlib.Path(directory)
         test_probe_unwind(root, work)
+        test_delivery(root, work)
         harness = work / 'rx.c'
         harness.write_text(STUBS + source[start:end] + source[ppe:ppe_end] + CASES)
         for fragments in (2, 17):
