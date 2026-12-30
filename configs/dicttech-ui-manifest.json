@@ -79,7 +79,7 @@
     "firmware-build-time-translation": {
       "target": "modules/luci-base/po/zh_Hans/base.po",
       "source_sha256": "057b6bf2103ea4cc12a7b45e275c9cece1c37e0adb1b1b6b3b6b42ac019e502e",
-      "patched_sha256": "f5077889b0a288aeeb6ddc77bbbb9f935bfc6743659963fbc16531a8f3d6c20e",
+      "patched_sha256": "ded600a43d4fee1fba85be2d7bea49a7a521152bace89ba81a2021af3967d8bd",
       "patch": "patches/feeds/luci/modules/luci-base/po/zh_Hans/120-dicttech-system-strings.patch"
     },
     "boot-recovery-reboot-view": {
@@ -99,6 +99,12 @@
       "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "patched_sha256": "5a9698d0f0f92a85295e2e51c3a583bbcc992cb88dae810ad8e50d2a3ed91e9a",
       "patch": "patches/feeds/luci/modules/luci-mod-system/130-xr1710g-boot-recovery.patch"
+    },
+    "led-control": {
+      "target": "modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js",
+      "source_sha256": "979078be9a894111e58dfbf319974274b48900bea697c5698701b6400364f7a9",
+      "patched_sha256": "ba0748145dc8cdc4c9c34b6be15957032f2c9a8fa9e03c11dfee2648f9035c35",
+      "patch": "patches/feeds/luci/modules/luci-mod-system/140-led-control.patch"
     }
   },
   "feed_app_airoha_revision": "d496614002cf21f83e96e4741716eab1e5333ede"

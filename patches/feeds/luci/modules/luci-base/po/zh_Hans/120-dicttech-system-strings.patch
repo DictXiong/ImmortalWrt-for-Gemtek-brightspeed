@@ -1,5 +1,5 @@
 diff --git a/modules/luci-base/po/zh_Hans/base.po b/modules/luci-base/po/zh_Hans/base.po
-index 5a2bce2..9290c49 100644
+index 5a2bce2..c3362b2 100644
 --- a/modules/luci-base/po/zh_Hans/base.po
 +++ b/modules/luci-base/po/zh_Hans/base.po
 @@ -5033,6 +5033,10 @@ msgstr "固件文件"
@@ -13,7 +13,7 @@ index 5a2bce2..9290c49 100644
  #: modules/luci-mod-network/htdocs/luci-static/resources/view/network/dns.js:248
  msgid "First answer wins."
  msgstr "以首个应答为准。"
-@@ -16581,3 +16585,59 @@ msgstr "温度"
+@@ -16581,3 +16585,67 @@ msgstr "温度"
  
  #~ msgid "Set Static"
  #~ msgstr "设为静态"
@@ -73,3 +73,11 @@ index 5a2bce2..9290c49 100644
 +#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/reboot.js
 +msgid "The current boot is confirmed, but the boot recovery state volume is not writable."
 +msgstr "本次启动已通过容错确认，但启动容错状态卷不可写。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Turn off all LEDs"
++msgstr "关闭所有 LED"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Turn off the status and Ethernet port LEDs during normal operation. Boot, recovery and upgrade indicators remain available."
++msgstr "正常运行时关闭机身指示灯和网口灯。启动、救援和升级时仍有灯光提示。"

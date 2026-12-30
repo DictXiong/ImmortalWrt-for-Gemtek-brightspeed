@@ -40,6 +40,23 @@ led_color_set() {
 	echo "${multi_intensity}" > "/sys/class/leds/${sysfs}/multi_intensity"
 }
 
+save_led() {
+	local sysfs="$1"
+
+	printf "%s\t%s\t%d" \
+		"$sysfs" \
+		"$(sed -ne 's/^.*\[\(.*\)\].*$/\1/p' "/sys/class/leds/${sysfs}/trigger")" \
+		"$(cat "/sys/class/leds/${sysfs}/brightness")" \
+			>> /var/run/led.state
+	# Save default color if supported
+	[ -e "/sys/class/leds/${sysfs}/multi_intensity" ] && {
+		printf "\t%s" \
+			"$(sed 's/\ /:/g' "/sys/class/leds/${sysfs}/multi_intensity")" \
+			>> /var/run/led.state
+	}
+	printf "\n" >> /var/run/led.state
+}
+
 load_led() {
 	local name
 	local sysfs
@@ -90,18 +107,7 @@ load_led() {
 	[ -e "/sys/class/leds/${sysfs}/brightness" ] && {
 		echo "setting up led ${name}"
 
-		printf "%s\t%s\t%d" \
-			"$sysfs" \
-			"$(sed -ne 's/^.*\[\(.*\)\].*$/\1/p' "/sys/class/leds/${sysfs}/trigger")" \
-			"$(cat "/sys/class/leds/${sysfs}/brightness")" \
-				>> /var/run/led.state
-		# Save default color if supported
-		[ -e "/sys/class/leds/${sysfs}/multi_intensity" ] && {
-			printf "\t%s" \
-				"$(sed 's/\ /:/g' "/sys/class/leds/${sysfs}/multi_intensity")" \
-				>> /var/run/led.state
-		}
-		printf "\n" >> /var/run/led.state
+		save_led "$sysfs"
 
 		[ "$default" = 0 ] &&
 			echo 0 > "/sys/class/leds/${sysfs}/brightness"
@@ -211,11 +217,65 @@ blink() {
 	done
 }
 
+# Hardware-controlled ports can be lit even when brightness reads zero.
+# Their PHY masks the outputs without tearing down link/activity rules.
+mask_ports() {
+	local file rc=0
+	for file in /sys/bus/mdio_bus/devices/*/leds_off; do
+		[ -e "$file" ] || continue
+		echo "$1" > "$file" || {
+			logger -t led "Cannot set $file to $1"
+			rc=1
+		}
+	done
+	return "$rc"
+}
+
+mute_leds() {
+	local led sysfs rc=0
+
+	# S95done sets the normal status LED before S96led. Do not save a
+	# transient boot pattern during early LED registration.
+	[ -n "$1" ] && [ ! -e /var/run/led.off ] && return 0
+	: > /var/run/led.off
+	mask_ports 1 || rc=1
+	for led in /sys/class/leds/*; do
+		sysfs="${led##*/}"
+		[ -z "$1" ] || [ "$1" = "$sysfs" ] || continue
+		[ -e "$led/brightness" ] || continue
+		[ ! -e "$led/device/leds_off" ] || continue
+
+		# Keep the pre-UCI state already saved by load_led(). Also save
+		# unconfigured status and radio LEDs exactly once per boot.
+		if ! awk -v name="$sysfs" '$1 == name { found=1; exit } END { exit !found }' \
+			/var/run/led.state 2>/dev/null; then
+			save_led "$sysfs"
+		fi
+		echo 0 > "$led/brightness" || rc=1
+	done
+	return "$rc"
+}
+
 start() {
-	[ "$(uci -q get system.@system[-1].leds_off)" = '1' ] && {
-		turnoff
-		exit 0
-	}
+	# Hotplug and LuCI reload both update the same volatile snapshot.
+	local rc=0
+	if command -v flock >/dev/null; then
+		flock 9 || return 1
+	fi
+	if [ "$(uci -q get 'system.@system[-1].leds_off')" = '1' ]; then
+		mute_leds "$1"
+		return $?
+	fi
+
+	if [ -e /var/run/led.off ]; then
+		# A hotplug racing a global restore must restore the whole set.
+		set --
+		if mask_ports 0; then
+			rm -f /var/run/led.off
+		else
+			rc=1
+		fi
+	fi
 	[ -e /sys/class/leds/ ] && {
 		[ -s /var/run/led.state ] && {
 			local led trigger brightness color
@@ -227,11 +287,12 @@ start() {
 					EOF
 				}
 				[ "$1" ] && [ "$1" != "$led" ] && continue
-				[ -e "/sys/class/leds/$led/trigger" ] && \
-					echo "$trigger" > "/sys/class/leds/$led/trigger"
-
+				# Writing zero after selecting a trigger removes it again.
 				[ -e "/sys/class/leds/$led/brightness" ] && \
 					echo "$brightness" > "/sys/class/leds/$led/brightness"
+
+				[ -e "/sys/class/leds/$led/trigger" ] && \
+					echo "$trigger" > "/sys/class/leds/$led/trigger"
 
 				[ -e "/sys/class/leds/$led/multi_intensity" ] && \
 					echo "$color" | sed 's/:/\ /g' > \
@@ -249,6 +310,7 @@ start() {
 		}
 
 		config_load system
-		config_foreach load_led led "$1"
+		config_foreach load_led led "$1" || rc=1
 	}
-}
+	return "$rc"
+} 9>/var/run/led.lock

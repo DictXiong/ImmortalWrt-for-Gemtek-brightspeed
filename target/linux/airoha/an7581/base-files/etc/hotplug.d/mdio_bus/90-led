@@ -1,0 +1,5 @@
+#!/bin/sh
+
+# Rebinding creates a new PHY, so the previous in-memory mask is gone.
+[ "$ACTION" = bind ] && [ -e /var/run/led.off ] &&
+	[ -e "/sys$DEVPATH/leds_off" ] && /etc/init.d/led start

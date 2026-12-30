@@ -1,0 +1,215 @@
+net: phy: temporarily mask hardware LED outputs on Gemtek ports
+
+RTL8261N uses the VEND1 parallel outputs, not the RTL8261C/CE
+VEND2 block. Mask link and TX/RX on all six outputs so this does not
+depend on board wiring. Register layout from hurrian/openwrt-w1700k
+274fa5f99f02 and the Gemtek recovery bootloader. Leave speeds alone.
+
+For EN8811H mask only the output enables. Writing zero brightness
+instead would discard the driver's implicit link and blink rules.
+
+Expose a write-only leds_off switch on the corresponding MDIO devices.
+Remember the old bits in RAM and reapply on PHY reinitialisation.
+An LED error must never prevent a network interface coming up.
+
+--- a/drivers/net/phy/realtek/realtek.h
++++ b/drivers/net/phy/realtek/realtek.h
+@@ -4,6 +4,7 @@
+ #define REALTEK_H
+ 
+ #include <linux/phy.h>
++#include <linux/phy/led-mask.h>
+ 
+ #include "phy_patch.h"
+ #include "phy_patch_rtl826x.h"
+@@ -16,6 +17,7 @@
+ };
+ 
+ struct rtl826x_priv {
++	struct phy_led_mask led_mask;
+ 	struct rtlgen_phy_patch_db *patch;
+ 	enum rtl826x_rtk_serdes_state rtk_serdes_state;
+ 	u32 rtk_serdes_pulse_count;
+--- a/drivers/net/phy/realtek/realtek_main.c
++++ b/drivers/net/phy/realtek/realtek_main.c
+@@ -3373,6 +3373,7 @@
+ 	if (priv->patch_rtk_serdes)
+ 		priv->rtk_serdes_state = RTL826X_RTK_SERDES_PULSE;
+ 	priv->phydev = phydev;
++	mutex_init(&priv->led_mask.lock);
+ 	phydev->priv = priv;
+ 
+ 	INIT_DELAYED_WORK(&priv->sds_work, rtl826x_sds_reset_work);
+@@ -3432,11 +3433,48 @@
+ 			      mask, set);
+ }
+ 
++static int rtl826x_mask_leds(struct phy_device *phydev, bool off)
++{
++	struct rtl826x_priv *priv = phydev->priv;
++
++	return phy_led_mask_update(phydev, &priv->led_mask, off,
++				   MDIO_MMD_VEND1, 22, 6, BIT(9) | BIT(3) | BIT(2));
++}
++
++static ssize_t leds_off_store(struct device *dev, struct device_attribute *attr,
++			      const char *buf, size_t count)
++{
++	struct phy_device *phydev = to_phy_device(dev);
++	struct rtl826x_priv *priv = phydev->priv;
++	bool off;
++	int ret;
++
++	ret = kstrtobool(buf, &off);
++	if (ret)
++		return ret;
++
++	guard(mutex)(&priv->led_mask.lock);
++	ret = rtl826x_mask_leds(phydev, off);
++	if (ret)
++		return ret;
++	return count;
++}
++static DEVICE_ATTR_WO(leds_off);
++
++static struct attribute *rtl826x_led_attrs[] = {
++	&dev_attr_leds_off.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(rtl826x_led);
++
+ static int rtl826x_config_init(struct phy_device *phydev)
+ {
++	struct rtl826x_priv *priv = phydev->priv;
+ 	const unsigned int max_dereset_tries = 5;
+ 	unsigned int tries = 0;
+ 	int ret;
++
++	guard(mutex)(&priv->led_mask.lock);
+ 
+ 	/* Suppress PHY interrupt output before the hardware reset below.
+ 	 * The RTL8261N asserts its interrupt pin during power-on reset, which
+@@ -3476,7 +3514,14 @@
+ 		return ret;
+ 	}
+ 
+-	return rtl826x_config_serdes_polarity(phydev);
++	ret = rtl826x_config_serdes_polarity(phydev);
++	if (ret)
++		return ret;
++
++	if (priv->led_mask.off && rtl826x_mask_leds(phydev, true))
++		phydev_warn(phydev, "Could not reapply LED mask\n");
++
++	return 0;
+ }
+ 
+ static unsigned int rtl826x_inband_caps(struct phy_device *phydev,
+@@ -4389,6 +4434,7 @@
+ 		.set_tunable    = rtl826x_set_tunable,
+ 	}, {
+ 		.name           = "RTL8261BE 10Gbps PHY",
++		.mdiodrv.driver.dev_groups = rtl826x_led_groups,
+ 		.config_init    = rtl826x_config_init,
+ 		.link_change_notify = rtl826x_link_change_notify,
+ 		.probe          = rtl826x_probe,
+@@ -4409,6 +4455,7 @@
+ 		.set_tunable    = rtl826x_set_tunable,
+ 	}, {
+ 		.name           = "RTL8261N 10Gbps PHY",
++		.mdiodrv.driver.dev_groups = rtl826x_led_groups,
+ 		.config_init    = rtl826x_config_init,
+ 		.link_change_notify = rtl826x_link_change_notify,
+ 		.probe          = rtl826x_probe,
+--- a/drivers/net/phy/air_en8811h.c
++++ b/drivers/net/phy/air_en8811h.c
+@@ -14,6 +14,7 @@
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/phy.h>
++#include <linux/phy/led-mask.h>
+ #include <linux/phy/phy-common-props.h>
+ #include <linux/firmware.h>
+ #include <linux/property.h>
+@@ -154,6 +155,7 @@
+ 	container_of(_hw, struct en8811h_priv, hw)
+ 
+ struct en8811h_priv {
++	struct phy_led_mask led_mask;
+ 	u32			firmware_version;
+ 	bool			mcu_needs_restart;
+ 	struct led		led[EN8811H_LED_COUNT];
+@@ -928,6 +930,7 @@
+ 			    GFP_KERNEL);
+ 	if (!priv)
+ 		return -ENOMEM;
++	mutex_init(&priv->led_mask.lock);
+ 	phydev->priv = priv;
+ 
+ 	ret = en8811h_load_firmware(phydev);
+@@ -996,10 +999,47 @@
+ 				       EN8811H_POLARITY_TX_NORMAL, pbus_value);
+ }
+ 
++static int en8811h_mask_leds(struct phy_device *phydev, bool off)
++{
++	struct en8811h_priv *priv = phydev->priv;
++
++	return phy_led_mask_update(phydev, &priv->led_mask, off,
++				   MDIO_MMD_VEND2, AIR_PHY_LED_ON(0),
++				   EN8811H_LED_COUNT, AIR_PHY_LED_ON_ENABLE);
++}
++
++static ssize_t leds_off_store(struct device *dev, struct device_attribute *attr,
++			      const char *buf, size_t count)
++{
++	struct phy_device *phydev = to_phy_device(dev);
++	struct en8811h_priv *priv = phydev->priv;
++	bool off;
++	int ret;
++
++	ret = kstrtobool(buf, &off);
++	if (ret)
++		return ret;
++
++	guard(mutex)(&priv->led_mask.lock);
++	ret = en8811h_mask_leds(phydev, off);
++	if (ret)
++		return ret;
++	return count;
++}
++static DEVICE_ATTR_WO(leds_off);
++
++static struct attribute *en8811h_led_attrs[] = {
++	&dev_attr_leds_off.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(en8811h_led);
++
+ static int en8811h_config_init(struct phy_device *phydev)
+ {
+ 	struct en8811h_priv *priv = phydev->priv;
+ 	int ret;
++
++	guard(mutex)(&priv->led_mask.lock);
+ 
+ 	/* If restart happened in .probe(), no need to restart now */
+ 	if (priv->mcu_needs_restart) {
+@@ -1051,6 +1091,9 @@
+ 				      EN8811H_GPIO_OUTPUT_345);
+ 	if (ret < 0)
+ 		return ret;
++
++	if (priv->led_mask.off && en8811h_mask_leds(phydev, true))
++		phydev_warn(phydev, "Could not reapply LED mask\n");
+ 
+ 	return 0;
+ }
+@@ -1214,6 +1257,7 @@
+ {
+ 	PHY_ID_MATCH_MODEL(EN8811H_PHY_ID),
+ 	.name			= "Airoha EN8811H",
++	.mdiodrv.driver.dev_groups = en8811h_led_groups,
+ 	.probe			= en8811h_probe,
+ 	.get_features		= en8811h_get_features,
+ 	.config_init		= en8811h_config_init,

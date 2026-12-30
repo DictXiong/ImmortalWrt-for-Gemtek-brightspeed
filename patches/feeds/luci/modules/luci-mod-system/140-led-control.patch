@@ -1,0 +1,17 @@
+diff --git a/modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js b/modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
+--- a/modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++++ b/modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
+@@ -52,6 +52,13 @@
+ 		m = new form.Map('system',
+ 			_('<abbr title="Light Emitting Diode">LED</abbr> Configuration'),
+ 			_('Customizes the behaviour of the device <abbr title="Light Emitting Diode">LED</abbr>s if possible.'));
++
++		s = m.section(form.TypedSection, 'system');
++		s.anonymous = true;
++		s.cfgsections = () => uci.sections('system', 'system').slice(-1).map(s => s['.name']);
++		o = s.option(form.Flag, 'leds_off', _('Turn off all LEDs'),
++			_('Turn off the status and Ethernet port LEDs during normal operation. Boot, recovery and upgrade indicators remain available.'));
++		o.rmempty = true;
+ 
+ 		s = m.section(form.GridSection, 'led', '');
+ 		s.anonymous = true;
