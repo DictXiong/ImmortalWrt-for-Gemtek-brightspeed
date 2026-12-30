@@ -67,11 +67,11 @@ diff --git a/modules/luci-mod-system/htdocs/luci-static/resources/view/system/le
 +			const run = async (off) => {
 +				const selected = group(id);
 +				if (off && !selected)
-+					throw new Error(selectGroup);
++					return ui.addNotification(null, E('p', selectGroup), 'warning');
 +				const args = off ? ['turnoff', selected] : ['turnon'];
-+				const result = await fs.exec('/etc/init.d/led', args);
-+				if (result.code !== 0)
-+					throw new Error(_('Could not apply the LED change.'));
++				const result = await L.resolveDefault(fs.exec('/etc/init.d/led', args), null);
++				if (!result || result.code !== 0)
++					return ui.addNotification(null, E('p', _('Could not apply the LED change.')), 'error');
 +				ui.addNotification(null, E('p', off ? _('Selected LEDs turned off.') : _('LED rules restored.')), 'info');
 +			};
 +			const button = (label, off) => E('button', {

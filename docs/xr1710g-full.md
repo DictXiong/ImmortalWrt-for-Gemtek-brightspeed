@@ -103,16 +103,35 @@ package workflow.
 
 ## LED control
 
-Open **System → LED Configuration**, select **Turn off all LEDs** and
-choose **Save & Apply**. Clear the checkbox and apply again to resume the
-status indicator and port activity. This works locally, including before
-a hotel network has provided Internet access or the correct time.
+Open **System → LED Configuration**. Select **Status and Wi-Fi LEDs**,
+**Ethernet port LEDs**, or both. Choose a mode and click **Save & Apply**.
 
-The setting applies to the current device. It is off by default and uses
-the existing `system.@system[-1].leds_off` flag. The LED service runs after
-normal startup. LEDs can still light during boot, recovery and upgrades.
-Individual LED rules remain editable and take effect when the lights
-are enabled again.
+| Mode | Behaviour |
+| --- | --- |
+| Normal operation | Use the existing LED rules. This is the default. |
+| Keep selected LEDs off | Mute the selected groups after normal startup, including after a reboot. |
+| Turn off on a schedule | Mute the selected groups from the first time up to, but excluding, the second time. |
+
+For example, 22:00 to 08:00 crosses midnight. At 08:00 the original rules
+resume. Daytime intervals work too. Use two distinct 24-hour times in the
+router's local timezone. Check **System → System** when travelling. The
+router uses its current clock at boot, checks each minute in scheduled
+mode and reevaluates on NTP steps and stratum changes. Until the clock is
+correct the lights may switch at the wrong time.
+
+**Turn off now** immediately mutes just the checked groups. **Restore now**
+returns both groups to their normal rules. Neither button saves the form or
+needs Internet access. The temporary choice lasts until the next scheduled
+change, a reload of system settings or a reboot. Boot, recovery and upgrade
+indicators remain available. Individual LED rules can be edited while muted.
+
+The last UCI `system` section holds each device's policy. The existing
+`leds_off=1` setting continues to work. A missing option or `0` selects
+normal operation. The value `schedule` uses `leds_start` and `leds_end`
+(defaults 22:00 and 08:00). Both `leds_status` and `leds_ports` default to
+`1`. Set one to `0` to exclude that group. If editing UCI manually, commit
+the system configuration and run `reload_config` to update the LED service
+and scheduler. No crontab changes are needed.
 
 XR1710G and W1700K with RTL8261N use a PHY output mask for the two
 high-speed ports. W1701K masks the EN8811H outputs while retaining
@@ -121,10 +140,11 @@ variant, use Linux LED class devices and the configured LED rules.
 The override does not change link negotiation or require a reboot.
 
 To check a board, observe both port colors with a cable connected and
-traffic flowing. Toggle the switch twice, boot with the switch selected,
-then clear it. Check the status light, link and activity patterns against
-the initial state. A PHY can blink with a reported brightness of zero,
-so sysfs alone cannot verify darkness.
+traffic flowing. Check each group separately, then both. Reboot during
+the muted period and check again after clock synchronization. Confirm
+that the original link and activity patterns return at the end time and
+that switching the lights leaves link counters unchanged. A PHY can blink
+with reported brightness zero, so sysfs alone cannot verify darkness.
 
 ## Client names on an AP or gateway
 

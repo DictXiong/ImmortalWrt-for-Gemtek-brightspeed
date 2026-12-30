@@ -47,14 +47,31 @@ class LedControl(unittest.TestCase):
         script = SERVICE.read_text()
         for prefix in ('/sys/', '/var/run/', '/usr/libexec/'):
             script = script.replace(prefix, str(self.root) + prefix)
-        return script
+        # sysfs wraps the active trigger in brackets on every read, even
+        # when restore and snapshot happen in a single service invocation.
+        return r"""
+sed() {
+    case "$3" in
+        */sys/class/leds/*/trigger)
+            value=$(cat "$3")
+            case "$value" in
+                *'['*) command sed "$@";;
+                *) printf '[%s]\n' "$value" | command sed "$1" "$2";;
+            esac
+            ;;
+        *) command sed "$@";;
+    esac
+}
+""" + script
 
     @unittest.skipUnless(IMAGE, 'requires a built rootfs and qemu-aarch64')
     def test_apply_with_target_uci(self):
         # Feed rc.common and the installed service through target ash. Only
         # sysfs, state and the private UCI config directory are substituted.
+        config = self.root / 'config'
+        config.mkdir()
         for key in ('system', '@system[-1]'):
-            cfg = self.root / 'system'
+            cfg = config / 'system'
             section = 'system' if key == 'system' else ''
             cfg.write_text(f"""config system {section}
     option hostname 'travel'
@@ -73,14 +90,17 @@ config led 'custom'
             (self.run / 'led.state').unlink(missing_ok=True)
             (self.root / 'delta').mkdir(exist_ok=True)
             command = ['qemu-aarch64', '-L', str(IMAGE), str(IMAGE / 'sbin/uci'),
-                       '-c', str(self.root), '-t', str(self.root / 'delta')]
+                       '-c', str(config), '-t', str(self.root / 'delta')]
 
             def uci(*args):
-                return subprocess.check_output([*command, *args], text=True).strip()
+                result = subprocess.run([*command, *args], check=True, text=True, capture_output=True)
+                self.assertEqual(result.stderr, '')
+                return result.stdout.strip()
 
-            def invoke(action):
+            def invoke(action, *params, now='12:00'):
                 from shlex import join
                 wrapper = 'uci() { ' + join(command) + ' "$@"; }\n'
+                wrapper += 'date() { echo ' + now + '; }\n'
                 functions = (IMAGE / 'lib/functions.sh').read_text()
                 functions = functions.replace('/lib/config/uci.sh', str(self.root / 'uci.sh'))
                 (self.root / 'uci.sh').write_text((IMAGE / 'lib/config/uci.sh').read_text()
@@ -91,7 +111,7 @@ config led 'custom'
                 rc = rc.replace('$IPKG_INSTROOT/lib/functions/service.sh', str(IMAGE / 'lib/functions/service.sh'))
                 (self.root / 'rc').write_text(wrapper + rc)
                 (self.root / 'led').write_text(self.isolated_service())
-                result = subprocess.run([*self.shell, 'rc', './led', action], cwd=self.root,
+                result = subprocess.run([*self.shell, 'rc', './led', action, *params], cwd=self.root,
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, '')
@@ -120,17 +140,49 @@ config led 'custom'
             self.assertEqual((status / 'delay_off').read_text().strip(), '300')
             self.assertEqual(uci('export', 'system'), before)
 
-    def service(self, off, name=''):
-        # sysfs reads back the selected trigger in brackets, even after
-        # userspace wrote a bare trigger name on the previous invocation.
-        for trigger in self.leds.glob('*/trigger'):
-            current = trigger.read_text().strip()
-            if '[' not in current:
-                trigger.write_text(f'[{current}]')
+            # Use the real target parser, command dispatcher and UCI.
+            # The clock is simulated. Neither timers nor immediate
+            # actions should commit a change or modify a user's LED rule.
+            uci('set', f'system.{key}.leds_off=schedule')
+            uci('set', f'system.{key}.leds_start=23:50')
+            uci('set', f'system.{key}.leds_end=08:09')
+            uci('set', f'system.{key}.leds_ports=0')
+            uci('commit', 'system')
+            before = cfg.read_bytes()
+            invoke('reload', now='23:50')
+            self.assertEqual((self.run / 'led.off').read_text().strip(), 'status')
+            self.assertEqual((self.run / 'led.state').read_text().split(), ['green:status', 'none', '1'])
+            invoke('turnon', now='00:01')
+            invoke('tick', now='08:08')
+            self.assertFalse((self.run / 'led.off').exists())
+            self.assertEqual((status / 'trigger').read_text().strip(), 'timer')
+            invoke('tick', now='08:09')
+            self.assertFalse((self.run / 'led.override').exists())
+            invoke('turnoff', 'all', now='11:00')
+            self.assertEqual((self.run / 'led.off').read_text().strip(), 'all')
+            invoke('reload', now='11:01')
+            self.assertFalse((self.run / 'led.off').exists())
+            self.assertFalse((self.run / 'led.override').exists())
+            self.assertEqual((status / 'delay_on').read_text().strip(), '450')
+            self.assertEqual(cfg.read_bytes(), before)
+            self.assertEqual(uci('changes'), '')
+
+    def service(self, off, name='', *, action='start', now='00:00', start='', end='',
+                status='', ports=''):
         script = self.isolated_service()
         script = """
 extra_command() { :; }
-uci() { [ "$3" = 'system.@system[-1].leds_off' ] || exit 3; echo "$OFF"; }
+uci() {
+    case "$3" in
+        'system.@system[-1].leds_off') echo "$OFF";;
+        'system.@system[-1].leds_start') echo "$FROM";;
+        'system.@system[-1].leds_end') echo "$TO";;
+        'system.@system[-1].leds_status') echo "$STATUS";;
+        'system.@system[-1].leds_ports') echo "$PORTS";;
+        *) exit 3;;
+    esac
+}
+date() { echo "$NOW"; }
 config_load() { :; }
 config_foreach() {
     while read -r cfg sysfs_name device modes; do
@@ -147,11 +199,127 @@ config_get() {
     esac
 }
 config_get_bool() { config_get "$@"; }
-""" + script + '\nstart "$NAME"\n'
+""" + script + '\n"$ACTION" "$NAME"\n'
+        env = dict(os.environ, NAME=name, ACTION=action, FROM=start, TO=end,
+                   STATUS=status, PORTS=ports, NOW=now, OFF=str(int(off)) if isinstance(off, bool) else off)
         result = subprocess.run(self.shell, input=script, text=True, capture_output=True,
-                                cwd=self.root, env=dict(os.environ, OFF=str(int(off)), NAME=name))
+                                cwd=self.root, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
+
+    def test_schedule(self):
+        status = self.led('green:status', brightness=1)
+        port = self.led('green:lan-4', brightness=1)
+        (self.root / 'rules').touch()
+
+        def check(clock, dark, **options):
+            with self.subTest(clock=clock, **options):
+                self.service('schedule', now=clock, **options)
+                for led in [status, port]:
+                    self.assertEqual((led / 'brightness').read_text().strip(), '0' if dark else '1')
+
+        # S95done has to finish before we take a snapshot. S96led must
+        # then enforce the policy even when booting in the middle of it.
+        check('00:20', False, name=status.name)
+        check('00:20', True)
+        for clock, dark in [('07:59', True), ('08:00', False), ('21:59', False),
+                            ('22:00', True), ('23:59', True), ('00:00', True),
+                            ('10:00', False), ('01:30', True), ('11:00', False)]:
+            check(clock, dark, action='tick')
+        for clock, dark in [('08:59', False), ('09:00', True), ('09:08', True), ('09:09', False)]:
+            check(clock, dark, action='tick', start='09:00', end='09:09')
+        check('23:00', True)
+        for invalid in ['08:00', '24:00', '1:00', '00:60', '-1:00', '3*4', '12:00:00']:
+            check('23:00', False, start=invalid)
+        check('23:00', False, status='0', ports='0')
+        check('23:00', False, ports='invalid')
+        self.service(False)
+        self.assertFalse((self.run / 'led.off').exists())
+
+    def test_temporary(self):
+        status = self.led('green:status', brightness=1)
+        port = self.led('lan3:amber', brightness=1)
+        (self.root / 'rules').touch()
+
+        def check(action, clock, expected, name=''):
+            self.service('schedule', name, action=action, now=clock)
+            self.assertEqual([(led / 'brightness').read_text().strip() for led in [status, port]],
+                             list(expected))
+
+        check('turnoff', '12:00', '01', 'status')
+        check('tick', '12:01', '01')
+        check('turnoff', '12:05', '10', 'ports')
+        check('turnoff', '12:10', '00', 'all')
+        check('reload', '12:15', '11')
+        check('turnoff', '21:45', '10', 'ports')
+        check('tick', '22:00', '00')
+        self.assertFalse((self.run / 'led.override').exists())
+        check('turnon', '22:15', '11')
+        check('start', '22:16', '11', port.name)
+        check('tick', '23:00', '11')
+        check('tick', '08:00', '11')
+        self.assertFalse((self.run / 'led.override').exists())
+        check('tick', '22:00', '00')
+        check('turnon', '22:30', '11')
+        check('reload', '22:30', '00')
+
+    def test_groups(self):
+        status = [self.led('green:status', brightness=1), self.led('mt76-phy0', 'phy0tpt', 1)]
+        ports = [self.led(name, brightness=1) for name in
+                 ('mt7530-0:08:yellow:wan', 'mt7530-0:05:green:lan-2', 'green:lan-3', 'lan4:amber')]
+        gate = self.root / 'sys/bus/mdio_bus/devices/mt7530-0:0f'
+        gate.mkdir(parents=True)
+        mask = gate / 'leds_off'
+        mask.write_text('0')
+        hw = self.led('mt7530-0:0f:green:lan-1', brightness=1)
+        (hw / 'device').symlink_to(gate)
+        (self.root / 'rules').touch()
+        for case, net in [('1', '0'), ('1', '1'), ('0', '1'), ('1', '0'), ('0', '0')]:
+            self.service(True, status=case, ports=net, action='reload')
+            self.assertEqual(mask.read_text().strip(), net)
+            self.assertEqual((hw / 'brightness').read_text().strip(), '1')
+            for group, choice in [(status, case), (ports, net)]:
+                for led in group:
+                    self.assertEqual((led / 'brightness').read_text().strip(),
+                                     '0' if choice == '1' else '1', led.name)
+        self.assertIn('phy0tpt', (status[1] / 'trigger').read_text())
+
+    def test_clock_hooks(self):
+        base = BOARDS.parents[1]
+        script = (base / 'init.d/led-schedule').read_text()
+        event = (base / 'hotplug.d/ntp/90-led').read_text()
+        # Record procd calls, never run a host init script or change the time.
+        script += """
+uci() { echo "$MODE"; }
+procd_open_instance() { echo open; }
+procd_set_param() { echo "$@"; }
+procd_close_instance() { echo close; }
+procd_add_reload_trigger() { echo "trigger $1"; }
+start_service
+service_triggers
+"""
+        hook = 'uci() { echo "$MODE"; }\n' + event.replace('/etc/init.d/led tick', 'echo tick')
+        for mode in ['', '1', 'schedule']:
+            out = subprocess.check_output(self.shell, input=script, text=True,
+                                          env=dict(os.environ, MODE=mode))
+            expected = 'trigger system\n'
+            if mode == 'schedule':
+                expected = 'open\ncommand /etc/init.d/led watch\nrespawn\nclose\n' + expected
+            self.assertEqual(out, expected)
+            for action in ['step', 'stratum', 'unsync']:
+                out = subprocess.check_output(self.shell, input=hook, text=True,
+                                              env=dict(os.environ, MODE=mode, ACTION=action))
+                self.assertEqual(out, 'tick\n' if action != 'unsync' and mode == 'schedule' else '')
+        for second, wait in [('00', '60'), ('08', '52'), ('59', '1')]:
+            script = 'extra_command() { :; }\n' + self.isolated_service() + """
+tick() { echo tick; }
+date() { echo "$SECOND"; }
+sleep() { echo "$1"; exit 0; }
+watch
+"""
+            out = subprocess.check_output(self.shell, input=script, text=True,
+                                          env=dict(os.environ, SECOND=second), timeout=10)
+            self.assertEqual(out.splitlines(), ['tick', wait])
 
     def board_rules(self, board):
         script = BOARDS.read_text().replace('. /lib/functions/uci-defaults.sh', """

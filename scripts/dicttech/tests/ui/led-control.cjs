@@ -36,7 +36,7 @@ async function test(browser, theme, mobile) {
       sysfs: 'green:lan-3', trigger: 'netdev', dev: 'lan3', mode: 'link tx rx', interval: '50' };
   }
   const plugins = ['none', 'netdev', 'timer', 'default-on', 'heartbeat'];
-  let readonly = false;
+  let readonly = false, failCommand = false;
 
   function reply(msg) {
     const [, obj, op, args] = msg.params || [];
@@ -47,7 +47,7 @@ async function test(browser, theme, mobile) {
       data.entries = args.path.includes('led-trigger') ? plugins.map(p => ({ name: p + '.js', type: 'file' })) : [];
     if (obj === 'file' && op === 'exec') {
       commands.push([args.command, args.params]);
-      data.code = 0;
+      data.code = failCommand ? 1 : 0;
     }
     if (obj === 'session') data.access = !readonly;
     if (obj === 'uci' && op === 'get') data.values = args.config === 'system' ? sections : {};
@@ -104,6 +104,9 @@ async function test(browser, theme, mobile) {
     await ports.uncheck();
     await press(off, ['turnoff', 'status']);
     await status.uncheck();
+    await off.click();
+    await page.locator('.alert-message.warning').filter({ hasText: 'Select at least one LED group.' }).waitFor();
+    assert.equal(commands.length, 2);
     await assert.rejects(save, /Select at least one LED group/);
     await page.locator('#modal_overlay button').last().click();
     await ports.check();
@@ -146,12 +149,15 @@ async function test(browser, theme, mobile) {
     await save();
     assert.equal(sections[name].leds_off, undefined);
     assert.equal(sections[name].leds_end, '07:45');
+    failCommand = true;
+    await press(off, ['turnoff', 'all']);
+    await page.locator('.alert-message.error').filter({ hasText: 'Could not apply the LED change.' }).waitFor();
     assert.ok(writes.every(([, args]) => args.section === name && args.config === 'system'));
     readonly = true;
     await page.reload();
     for (const input of [mode, status, ports, off, restore])
       assert.equal(await input.isDisabled(), true);
-    assert.equal(commands.length, 4);
+    assert.equal(commands.length, 5);
     assert.deepEqual(errors, []);
     console.log(theme, name, 'PASS');
   } finally {

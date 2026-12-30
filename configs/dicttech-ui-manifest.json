@@ -103,7 +103,7 @@
     "led-control": {
       "target": "modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js",
       "source_sha256": "979078be9a894111e58dfbf319974274b48900bea697c5698701b6400364f7a9",
-      "patched_sha256": "59b803c665052162cf23adb6c3f06019470dd7b9ef14a48e32cc8a6e5f7aeb6c",
+      "patched_sha256": "1a8f653c2fa5e8418f1c0eaf4f85511bd84a37f165adba9aeb54a639541ebf84",
       "patch": "patches/feeds/luci/modules/luci-mod-system/140-led-control.patch"
     }
   },
