@@ -21,6 +21,7 @@ case ${1:-} in
    scripts/dicttech/tests/test_build_local.py \
    scripts/dicttech/tests/test_release.py \
    scripts/dicttech/tests/test_full_defaults.py \
+   scripts/dicttech/tests/test_led_control.py \
    scripts/dicttech/tests/test_full_cli.py \
    scripts/dicttech/tests/test_wrtix_source.py \
    scripts/dicttech/tests/test_image.py \
@@ -60,6 +61,8 @@ PY
   qemu-aarch64 -L "$rootfs" "$rootfs/usr/bin/ucode" -L "$rootfs/usr/lib/ucode" \
    -L "$rootfs/usr/share/ucode" package/dicttech/wisp/tests/policy.uc \
    2>&1 | tee "$reports/dicttech-wisp-policy-tests.log"
+  LED_ROOTFS="$rootfs" python3 scripts/dicttech/tests/test_led_control.py \
+   2>&1 | tee "$reports/dicttech-led-control-tests.log"
   python3 scripts/dicttech/tests/test_upgrade_migrations.py "$rootfs" \
    2>&1 | tee "$reports/dicttech-upgrade-migration-tests.log"
   python3 scripts/dicttech/tests/test_wireless_accounting.py "$rootfs" \

@@ -101,6 +101,31 @@ STUN request only after confirmation. The theme leaves accounting settings
 and DHCP leases to the system. Theme updates follow the signed firmware and
 package workflow.
 
+## LED control
+
+Open **System → LED Configuration**, select **Turn off all LEDs** and
+choose **Save & Apply**. Clear the checkbox and apply again to resume the
+status indicator and port activity. This works locally, including before
+a hotel network has provided Internet access or the correct time.
+
+The setting applies to the current device. It is off by default and uses
+the existing `system.@system[-1].leds_off` flag. The LED service runs after
+normal startup. LEDs can still light during boot, recovery and upgrades.
+Individual LED rules remain editable and take effect when the lights
+are enabled again.
+
+XR1710G and W1700K with RTL8261N use a PHY output mask for the two
+high-speed ports. W1701K masks the EN8811H outputs while retaining
+hardware triggers. The remaining LEDs, including the W1700K RTL8261CE
+variant, use Linux LED class devices and the configured LED rules.
+The override does not change link negotiation or require a reboot.
+
+To check a board, observe both port colors with a cable connected and
+traffic flowing. Toggle the switch twice, boot with the switch selected,
+then clear it. Check the status light, link and activity patterns against
+the initial state. A PHY can blink with a reported brightness of zero,
+so sysfs alone cannot verify darkness.
+
 ## Client names on an AP or gateway
 
 LuCI reads static DHCP bindings and active local leases on each request.

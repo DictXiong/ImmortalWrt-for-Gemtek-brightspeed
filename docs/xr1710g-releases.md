@@ -122,6 +122,8 @@ python3 scripts/dicttech/release.py notes --pair /tmp/xr-release-pair/release-pa
 ```sh
 sudo bash scripts/dicttech/check-regressions.sh host
 sudo bash scripts/dicttech/check-regressions.sh rootfs /path/to/root-airoha /tmp/xr-target-reports
+# 已安装 Playwright 和 Chromium 时，在无网络的模拟环境测试两款主题的 LED 开关
+node scripts/dicttech/tests/ui/led-control.cjs /path/to/root-airoha
 ```
 
 ## 固件构建时间
