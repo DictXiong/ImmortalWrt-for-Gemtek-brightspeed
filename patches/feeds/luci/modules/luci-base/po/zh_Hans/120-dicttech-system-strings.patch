@@ -1,5 +1,4 @@
 diff --git a/modules/luci-base/po/zh_Hans/base.po b/modules/luci-base/po/zh_Hans/base.po
-index 5a2bce2..c3362b2 100644
 --- a/modules/luci-base/po/zh_Hans/base.po
 +++ b/modules/luci-base/po/zh_Hans/base.po
 @@ -5033,6 +5033,10 @@ msgstr "固件文件"
@@ -13,7 +12,7 @@ index 5a2bce2..c3362b2 100644
  #: modules/luci-mod-network/htdocs/luci-static/resources/view/network/dns.js:248
  msgid "First answer wins."
  msgstr "以首个应答为准。"
-@@ -16581,3 +16585,67 @@ msgstr "温度"
+@@ -16581,3 +16585,143 @@
  
  #~ msgid "Set Static"
  #~ msgstr "设为静态"
@@ -75,9 +74,85 @@ index 5a2bce2..c3362b2 100644
 +msgstr "本次启动已通过容错确认，但启动容错状态卷不可写。"
 +
 +#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
-+msgid "Turn off all LEDs"
-+msgstr "关闭所有 LED"
++msgid "LED control"
++msgstr "灯光控制"
 +
 +#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
-+msgid "Turn off the status and Ethernet port LEDs during normal operation. Boot, recovery and upgrade indicators remain available."
-+msgstr "正常运行时关闭机身指示灯和网口灯。启动、救援和升级时仍有灯光提示。"
++msgid "Boot, recovery and upgrade indicators remain available."
++msgstr "启动、救援和升级时仍有灯光提示。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "LED mode"
++msgstr "工作模式"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Normal operation"
++msgstr "正常"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Keep selected LEDs off"
++msgstr "持续关闭所选灯光"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Turn off on a schedule"
++msgstr "定时关闭"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Turn off at"
++msgstr "关闭时间"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Use the router’s local time (HH:MM). The period can cross midnight."
++msgstr "使用路由器本地时间（时:分），可跨午夜。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Restore at"
++msgstr "恢复时间"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Enter a time from 00:00 to 23:59."
++msgstr "请输入 00:00 到 23:59 之间的时间。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Status and Wi-Fi LEDs"
++msgstr "机身和无线指示灯"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Ethernet port LEDs"
++msgstr "网口指示灯"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Select at least one LED group."
++msgstr "请至少选择一组指示灯。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "The two times must be different."
++msgstr "关闭和恢复时间不能相同。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Temporary control"
++msgstr "临时控制"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "These actions do not save settings. They last until the next scheduled change, system settings reload or reboot."
++msgstr "立即生效，不保存设置。下次定时切换、重新加载系统配置或重启后恢复原设置。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Could not apply the LED change."
++msgstr "灯光切换失败。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Selected LEDs turned off."
++msgstr "已关闭所选指示灯。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "LED rules restored."
++msgstr "已恢复原有灯光规则。"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Turn off now"
++msgstr "立即关灯"
++
++#: modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
++msgid "Restore now"
++msgstr "立即恢复"

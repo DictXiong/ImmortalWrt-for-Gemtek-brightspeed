@@ -27,7 +27,7 @@ function fixture(theme, readonly) {
 async function test(browser, theme, mobile) {
   const viewport = mobile ? { width: 375, height: 770 } : { width: 1260, height: 850 };
   const page = await browser.newPage({ viewport, serviceWorkers: 'block' });
-  const writes = [], errors = [];
+  const writes = [], commands = [], errors = [];
   const name = mobile ? 'cfg01ac11' : 'system';
   const sections = { [name]: { '.index': 0, '.type': 'system', '.name': name, '.anonymous': mobile } };
   if (!mobile) {
@@ -45,6 +45,10 @@ async function test(browser, theme, mobile) {
       data = { 'green:status': { triggers: plugins }, 'green:lan-3': { triggers: plugins } };
     if (obj === 'file' && op === 'list')
       data.entries = args.path.includes('led-trigger') ? plugins.map(p => ({ name: p + '.js', type: 'file' })) : [];
+    if (obj === 'file' && op === 'exec') {
+      commands.push([args.command, args.params]);
+      data.code = 0;
+    }
     if (obj === 'session') data.access = !readonly;
     if (obj === 'uci' && op === 'get') data.values = args.config === 'system' ? sections : {};
     if (obj === 'uci' && op === 'changes') data.changes = {};
@@ -72,22 +76,82 @@ async function test(browser, theme, mobile) {
   });
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(10000);
-  const box = page.locator('#view input[type="checkbox"]');
+  const field = key => page.locator('[id="widget.cbid.system.' + name + '.' + key + '"]');
+  const mode = field('leds_off'), start = field('leds_start'), end = field('leds_end');
+  const boxes = page.locator('#view input[type="checkbox"]');
+  const status = boxes.nth(0), ports = boxes.nth(1);
+  const off = page.getByRole('button', { name: 'Turn off now' });
+  const restore = page.getByRole('button', { name: 'Restore now' });
+  const save = () => page.evaluate(() => ledView.handleSave());
+  async function press(button, args) {
+    const call = page.waitForResponse(r => r.request().method() === 'POST' &&
+      r.request().postData().includes('"exec"'));
+    await button.click();
+    await call;
+    assert.deepEqual(commands.at(-1), ['/etc/init.d/led', args]);
+  }
   try {
     await page.goto('http://router.invalid/');
-    assert.equal(await box.isChecked(), false);
-    await box.check();
-    await page.evaluate(() => ledView.handleSave());
-    assert.deepEqual(writes, [['set', { config: 'system', section: name, values: { leds_off: '1' } }]]);
+    assert.equal(await mode.inputValue(), '0');
+    assert.equal(await start.isVisible(), false);
+    assert.equal(await end.isVisible(), false);
+    assert.equal(await status.isChecked(), true);
+    assert.equal(await ports.isChecked(), true);
+    await save();
+    assert.deepEqual(writes, []);
+
+    await press(off, ['turnoff', 'all']);
+    await ports.uncheck();
+    await press(off, ['turnoff', 'status']);
+    await status.uncheck();
+    await assert.rejects(save, /Select at least one LED group/);
+    await page.locator('#modal_overlay button').last().click();
+    await ports.check();
+    await press(off, ['turnoff', 'ports']);
+    await press(restore, ['turnon']);
+    assert.deepEqual(writes, []);
+
+    await mode.selectOption('schedule');
+    await start.waitFor();
+    assert.equal(await start.inputValue(), '22:00');
+    assert.equal(await end.inputValue(), '08:00');
+    await start.fill('24:30');
+    await start.blur();
+    await assert.rejects(save, /00:00 to 23:59/);
+    await page.locator('#modal_overlay button').last().click();
+    await start.fill('08:00');
+    await assert.rejects(save, /two times must be different/);
+    await page.locator('#modal_overlay button').last().click();
+    await start.fill('23:15');
+    await end.fill('07:45');
+    await end.blur();
+    await save();
+    assert.deepEqual(writes, [['set', { config: 'system', section: name,
+      values: { leds_off: 'schedule', leds_status: '0', leds_start: '23:15', leds_end: '07:45' } }]]);
     await page.reload();
-    assert.equal(await box.isChecked(), true);
-    await box.uncheck();
-    await page.evaluate(() => ledView.handleSave());
-    assert.deepEqual(writes[1], ['delete', { config: 'system', section: name, options: ['leds_off'] }]);
+    assert.equal(await mode.inputValue(), 'schedule');
+    assert.equal(await status.isChecked(), false);
+    assert.equal(await start.inputValue(), '23:15');
+    assert.equal(await end.inputValue(), '07:45');
+    await status.check();
+    await mode.selectOption('1');
+    assert.equal(await start.isVisible(), false);
+    await save();
+    assert.equal(sections[name].leds_off, '1');
+    assert.equal(sections[name].leds_start, '23:15');
+    assert.equal(sections[name].leds_status, undefined);
+    await page.reload();
+    assert.equal(await mode.inputValue(), '1');
+    await mode.selectOption('0');
+    await save();
+    assert.equal(sections[name].leds_off, undefined);
+    assert.equal(sections[name].leds_end, '07:45');
+    assert.ok(writes.every(([, args]) => args.section === name && args.config === 'system'));
     readonly = true;
     await page.reload();
-    assert.equal(await box.isDisabled(), true);
-    assert.equal(writes.length, 2);
+    for (const input of [mode, status, ports, off, restore])
+      assert.equal(await input.isDisabled(), true);
+    assert.equal(commands.length, 4);
     assert.deepEqual(errors, []);
     console.log(theme, name, 'PASS');
   } finally {

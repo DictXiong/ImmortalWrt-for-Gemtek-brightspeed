@@ -79,7 +79,7 @@
     "firmware-build-time-translation": {
       "target": "modules/luci-base/po/zh_Hans/base.po",
       "source_sha256": "057b6bf2103ea4cc12a7b45e275c9cece1c37e0adb1b1b6b3b6b42ac019e502e",
-      "patched_sha256": "ded600a43d4fee1fba85be2d7bea49a7a521152bace89ba81a2021af3967d8bd",
+      "patched_sha256": "1e5a36ac8a1d8d0f1b3754b5fc22f1e2901fb004036e1d24422c4f5262ccbe91",
       "patch": "patches/feeds/luci/modules/luci-base/po/zh_Hans/120-dicttech-system-strings.patch"
     },
     "boot-recovery-reboot-view": {
@@ -91,7 +91,7 @@
     "boot-recovery-reboot-acl": {
       "target": "modules/luci-mod-system/root/usr/share/rpcd/acl.d/luci-mod-system.json",
       "source_sha256": "e8816aeecc4f1a3d30476fbe626c5eab89f516358c89602cc5740e13456d3379",
-      "patched_sha256": "2f71c86e092eb467a98c7ffe35baf0f700b1f90952d970c353f25222ac2fc0f1",
+      "patched_sha256": "48203dc26b67956a7b106b33be02080f6a0a4a06739a7b4b999a7721478643fa",
       "patch": "patches/feeds/luci/modules/luci-mod-system/130-xr1710g-boot-recovery.patch"
     },
     "boot-recovery-reboot-rpc": {
@@ -103,7 +103,7 @@
     "led-control": {
       "target": "modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js",
       "source_sha256": "979078be9a894111e58dfbf319974274b48900bea697c5698701b6400364f7a9",
-      "patched_sha256": "ba0748145dc8cdc4c9c34b6be15957032f2c9a8fa9e03c11dfee2648f9035c35",
+      "patched_sha256": "59b803c665052162cf23adb6c3f06019470dd7b9ef14a48e32cc8a6e5f7aeb6c",
       "patch": "patches/feeds/luci/modules/luci-mod-system/140-led-control.patch"
     }
   },

@@ -3,8 +3,10 @@
 
 START=96
 
-extra_command "turnon" "Put the LEDs into their default state"
-extra_command "turnoff" "Turn all LEDs off"
+extra_command "turnon" "Temporarily restore LED rules"
+extra_command "turnoff" "Temporarily turn off LEDs (all, status or ports)"
+extra_command "tick" "Re-evaluate the LED schedule"
+extra_command "watch" "Monitor the LED schedule"
 extra_command "blink" "Blink all LEDs"
 
 led_color_set() {
@@ -87,7 +89,8 @@ load_led() {
 	config_get_bool inverted $1 inverted "0"
 	config_get brightness $1 brightness
 
-	[ "$2" ] && [ "$sysfs" != "$2" ] && return
+	[ "$2" ] && [ "$sysfs" != "$2" ] && return 0
+	keep_led "$sysfs" && return 0
 
 	# execute application led trigger
 	[ -f "/usr/libexec/led-trigger/${trigger}" ] && {
@@ -193,20 +196,7 @@ load_led() {
 			;;
 		esac
 	}
-}
-
-turnoff() {
-	for led in /sys/class/leds/*; do
-		[ -e "$led/brightness" ] || continue
-		echo 0 > "$led/brightness"
-	done
-}
-
-turnon() {
-	turnoff
-	. /etc/diag.sh
-	set_state done
-	start
+	return 0
 }
 
 blink() {
@@ -231,86 +221,200 @@ mask_ports() {
 	return "$rc"
 }
 
+# Return a sortable local HHMM key. Prefix with 1 so 08 and 09 are
+# decimal in ash and the comparison does not depend on the locale.
+led_time() {
+	case "$1" in
+		[01][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) echo "1${1%:*}${1#*:}";;
+		*) return 1;;
+	esac
+}
+
+night_hours() {
+	local from to now
+	from=$(led_time "$1") && to=$(led_time "$2") &&
+		now=$(led_time "$(date +%H:%M)") || return 1
+	if [ "$from" -lt "$to" ]; then
+		[ "$now" -ge "$from" ] && [ "$now" -lt "$to" ]
+	elif [ "$from" -gt "$to" ]; then
+		[ "$now" -ge "$from" ] || [ "$now" -lt "$to" ]
+	else
+		return 1
+	fi
+}
+
+# The last system section is also the one edited by LuCI. A missing
+# group option means enabled, including for the old leds_off=1 switch.
+led_policy() {
+	local mode from to status ports
+	mode=$(uci -q get 'system.@system[-1].leds_off')
+	case "$mode" in
+		1) ;;
+		schedule)
+			from=$(uci -q get 'system.@system[-1].leds_start')
+			to=$(uci -q get 'system.@system[-1].leds_end')
+			night_hours "${from:-22:00}" "${to:-08:00}" || return 0
+			;;
+		*) return 0;;
+	esac
+	status=$(uci -q get 'system.@system[-1].leds_status')
+	ports=$(uci -q get 'system.@system[-1].leds_ports')
+	case "${status:-1}:${ports:-1}" in
+		1:1) echo all;;
+		1:0) echo status;;
+		0:1) echo ports;;
+	esac
+}
+
+# Match the board names, not the current trigger. Wi-Fi activity LEDs
+# belong with the case indicators even if they have a netdev trigger.
+in_group() {
+	case "$1" in
+		lan[0-9]:*|wan:*|*:lan-[0-9]|*:wan) [ "$2" = ports ] || [ "$2" = all ];;
+		*) [ "$2" = status ] || [ "$2" = all ];;
+	esac
+}
+
+# During a timed or temporary change, only restore LEDs that were
+# muted. Leave unrelated activity indicators running without a flash.
+keep_led() {
+	in_group "$1" "$scope" && return 0
+	case "$action" in
+		now|tick) ! in_group "$1" "$previous";;
+		*) return 1;;
+	esac
+}
+
 mute_leds() {
 	local led sysfs rc=0
-
-	# S95done sets the normal status LED before S96led. Do not save a
-	# transient boot pattern during early LED registration.
-	[ -n "$1" ] && [ ! -e /var/run/led.off ] && return 0
-	: > /var/run/led.off
-	mask_ports 1 || rc=1
 	for led in /sys/class/leds/*; do
 		sysfs="${led##*/}"
 		[ -z "$1" ] || [ "$1" = "$sysfs" ] || continue
+		in_group "$sysfs" "$scope" || continue
 		[ -e "$led/brightness" ] || continue
 		[ ! -e "$led/device/leds_off" ] || continue
 
-		# Keep the pre-UCI state already saved by load_led(). Also save
-		# unconfigured status and radio LEDs exactly once per boot.
+		# Repeated requests must not replace the original trigger with
+		# "none". Configured LEDs already have a pre-UCI snapshot.
 		if ! awk -v name="$sysfs" '$1 == name { found=1; exit } END { exit !found }' \
 			/var/run/led.state 2>/dev/null; then
-			save_led "$sysfs"
+			save_led "$sysfs" || { rc=1; continue; }
 		fi
 		echo 0 > "$led/brightness" || rc=1
 	done
 	return "$rc"
 }
 
-start() {
-	# Hotplug and LuCI reload both update the same volatile snapshot.
-	local rc=0
+restore_leds() {
+	local led trigger brightness color
+	[ "$scope" = all ] && return 0
+	[ -s /var/run/led.state ] || return 0
+	while IFS="$(printf '\t')" read -r led trigger brightness color; do
+		[ -n "$trigger" ] || read -r led trigger brightness color <<-EOF
+		$led
+		EOF
+		if { [ "$1" ] && [ "$1" != "$led" ]; } || keep_led "$led"; then
+			printf '%s\t%s\t%s\t%s\n' "$led" "$trigger" "$brightness" "$color"
+			continue
+		fi
+		[ -e "/sys/class/leds/$led/brightness" ] || continue
+		# Writing zero after selecting the trigger would remove it.
+		echo "$brightness" > "/sys/class/leds/$led/brightness" || rc=1
+		if [ -e "/sys/class/leds/$led/trigger" ]; then
+			echo "$trigger" > "/sys/class/leds/$led/trigger" || rc=1
+		fi
+		if [ -n "$color" ] && [ -e "/sys/class/leds/$led/multi_intensity" ]; then
+			echo "$color" | tr ':' ' ' > "/sys/class/leds/$led/multi_intensity" || rc=1
+		fi
+	done < /var/run/led.state > /var/run/led.state.new
+	mv /var/run/led.state.new /var/run/led.state || return 1
+	[ -s /var/run/led.state ] || rm -f /var/run/led.state
+}
+
+apply_leds() {
+	local action="$1" name="$2" scope policy previous window override rc=0
+
+	# Hotplug, clock updates and LuCI share the same volatile snapshot.
 	if command -v flock >/dev/null; then
 		flock 9 || return 1
 	fi
-	if [ "$(uci -q get 'system.@system[-1].leds_off')" = '1' ]; then
-		mute_leds "$1"
-		return $?
-	fi
-
-	if [ -e /var/run/led.off ]; then
-		# A hotplug racing a global restore must restore the whole set.
-		set --
-		if mask_ports 0; then
-			rm -f /var/run/led.off
-		else
-			rc=1
-		fi
-	fi
-	[ -e /sys/class/leds/ ] && {
-		[ -s /var/run/led.state ] && {
-			local led trigger brightness color
-			while IFS="$(printf '\t')" read -r led trigger brightness color; do
-				# Read state saved by older versions with space-separated fields.
-				[ -n "$trigger" ] || {
-					read -r led trigger brightness color <<-EOF
-					$led
-					EOF
-				}
-				[ "$1" ] && [ "$1" != "$led" ] && continue
-				# Writing zero after selecting a trigger removes it again.
-				[ -e "/sys/class/leds/$led/brightness" ] && \
-					echo "$brightness" > "/sys/class/leds/$led/brightness"
-
-				[ -e "/sys/class/leds/$led/trigger" ] && \
-					echo "$trigger" > "/sys/class/leds/$led/trigger"
-
-				[ -e "/sys/class/leds/$led/multi_intensity" ] && \
-					echo "$color" | sed 's/:/\ /g' > \
-						"/sys/class/leds/$led/multi_intensity"
-			done < /var/run/led.state
-			if [ "$1" ]; then
-				awk -F '\t' -v led="$1" '
-					NF > 1 { if ($1 != led) print; next }
-					index($0, led " ") != 1
-				' /var/run/led.state > /var/run/led.state.new
-				mv /var/run/led.state.new /var/run/led.state
-			else
-				rm /var/run/led.state
+	policy=$(led_policy)
+	scope="$policy"
+	previous=$(cat /var/run/led.off 2>/dev/null)
+	case "$action" in
+		now)
+			scope="$name"
+			name=
+			printf '%s %s\n' "${policy:-normal}" "${scope:-normal}" > /var/run/led.override || return 1
+			;;
+		reload) rm -f /var/run/led.override;;
+		*)
+			if [ -s /var/run/led.override ]; then
+				read -r window override < /var/run/led.override
+				if [ "$window" = "${policy:-normal}" ]; then
+					scope="$override"
+					[ "$scope" != normal ] || scope=
+				else
+					rm -f /var/run/led.override
+				fi
 			fi
-		}
+			;;
+	esac
 
+	# Wait for S95done before saving the steady-state indicator on boot.
+	[ -n "$name" ] && [ -n "$scope" ] && [ -z "$previous" ] && return 0
+	if [ "$previous" != "$scope" ]; then
+		name=
+	elif [ "$action" = tick ] && [ ! -e /var/run/led.retry ]; then
+		return 0
+	fi
+
+	case "$scope" in
+		all|ports) mask_ports 1 || rc=1;;
+		*)
+			case "$previous" in
+				all|ports) mask_ports 0 || { : > /var/run/led.retry; return 1; };;
+			esac
+			;;
+	esac
+	if [ -n "$scope" ]; then
+		echo "$scope" > /var/run/led.off || return 1
+		mute_leds "$name" || rc=1
+	else
+		rm -f /var/run/led.off
+	fi
+
+	restore_leds "$name" || rc=1
+	if [ "$scope" != all ]; then
 		config_load system
-		config_foreach load_led led "$1" || rc=1
-	}
+		config_foreach load_led led "$name" || rc=1
+	fi
+	if [ "$rc" = 0 ]; then
+		rm -f /var/run/led.retry
+	else
+		: > /var/run/led.retry
+	fi
 	return "$rc"
 } 9>/var/run/led.lock
+
+start() { apply_leds start "$1"; }
+reload() { apply_leds reload; }
+tick() { apply_leds tick; }
+turnon() { apply_leds now; }
+turnoff() {
+	case "${1:-all}" in
+		all|ports|status) apply_leds now "${1:-all}";;
+		*) return 1;;
+	esac
+}
+
+# The procd instance exists only in scheduled mode. Re-read the local
+# clock each minute so timezone and daylight-saving changes take effect.
+watch() {
+	local seconds
+	while :; do
+		tick || logger -t led 'Could not apply LED schedule'
+		seconds=$(date +%S)
+		sleep "$((60 - ${seconds#0}))"
+	done
+}

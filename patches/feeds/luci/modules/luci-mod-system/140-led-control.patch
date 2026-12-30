@@ -1,17 +1,107 @@
 diff --git a/modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js b/modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
 --- a/modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
 +++ b/modules/luci-mod-system/htdocs/luci-static/resources/view/system/leds.js
-@@ -52,6 +52,13 @@
- 		m = new form.Map('system',
+@@ -4,6 +4,7 @@
+ 'require rpc';
+ 'require form';
+ 'require fs';
++'require ui';
+ 
+ const callLeds = rpc.declare({
+ 	object: 'luci',
+@@ -53,6 +54,77 @@
  			_('<abbr title="Light Emitting Diode">LED</abbr> Configuration'),
  			_('Customizes the behaviour of the device <abbr title="Light Emitting Diode">LED</abbr>s if possible.'));
-+
-+		s = m.section(form.TypedSection, 'system');
+ 
++		s = m.section(form.TypedSection, 'system', _('LED control'),
++			_('Boot, recovery and upgrade indicators remain available.'));
 +		s.anonymous = true;
 +		s.cfgsections = () => uci.sections('system', 'system').slice(-1).map(s => s['.name']);
-+		o = s.option(form.Flag, 'leds_off', _('Turn off all LEDs'),
-+			_('Turn off the status and Ethernet port LEDs during normal operation. Boot, recovery and upgrade indicators remain available.'));
-+		o.rmempty = true;
- 
++
++		o = s.option(form.ListValue, 'leds_off', _('LED mode'));
++		o.value('0', _('Normal operation'));
++		o.value('1', _('Keep selected LEDs off'));
++		o.value('schedule', _('Turn off on a schedule'));
++		o.default = '0';
++		o.write = function(id, value) {
++			if (value === '0')
++				return this.remove(id);
++			uci.set('system', id, this.option, value);
++		};
++
++		const start = s.option(form.Value, 'leds_start', _('Turn off at'),
++			_('Use the router’s local time (HH:MM). The period can cross midnight.'));
++		const end = s.option(form.Value, 'leds_end', _('Restore at'));
++		start.default = '22:00';
++		end.default = '08:00';
++		for (const time of [start, end]) {
++			time.depends('leds_off', 'schedule');
++			time.retain = true;
++			time.rmempty = false;
++			time.validate = (id, value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
++				|| _('Enter a time from 00:00 to 23:59.');
++		}
++
++		const status = s.option(form.Flag, 'leds_status', _('Status and Wi-Fi LEDs'));
++		const ports = s.option(form.Flag, 'leds_ports', _('Ethernet port LEDs'));
++		status.default = ports.default = '1';
++		const group = (id) => status.formvalue(id) === '1'
++			? (ports.formvalue(id) === '1' ? 'all' : 'status')
++			: (ports.formvalue(id) === '1' ? 'ports' : null);
++		const selectGroup = _('Select at least one LED group.');
++		const mode = o;
++		const parse = s.parse.bind(s);
++		s.parse = function() {
++			for (const id of this.cfgsections()) {
++				if (!group(id))
++					return Promise.reject(new TypeError(selectGroup));
++				if (mode.formvalue(id) === 'schedule' && start.formvalue(id) === end.formvalue(id))
++					return Promise.reject(new TypeError(_('The two times must be different.')));
++			}
++			return parse();
++		};
++
++		o = s.option(form.DummyValue, '_led_now', _('Temporary control'),
++			_('These actions do not save settings. They last until the next scheduled change, system settings reload or reboot.'));
++		o.renderWidget = function(id) {
++			const run = async (off) => {
++				const selected = group(id);
++				if (off && !selected)
++					throw new Error(selectGroup);
++				const args = off ? ['turnoff', selected] : ['turnon'];
++				const result = await fs.exec('/etc/init.d/led', args);
++				if (result.code !== 0)
++					throw new Error(_('Could not apply the LED change.'));
++				ui.addNotification(null, E('p', off ? _('Selected LEDs turned off.') : _('LED rules restored.')), 'info');
++			};
++			const button = (label, off) => E('button', {
++				'type': 'button', 'class': 'cbi-button cbi-button-action',
++				'disabled': this.map.readonly || null,
++				'click': ui.createHandlerFn(this, run, off)
++			}, label);
++			return E('div', { 'style': 'display:flex;flex-wrap:wrap;gap:.5em' }, [
++				button(_('Turn off now'), true), button(_('Restore now'), false)
++			]);
++		};
++
  		s = m.section(form.GridSection, 'led', '');
  		s.anonymous = true;
+ 		s.addremove = true;
+diff --git a/modules/luci-mod-system/root/usr/share/rpcd/acl.d/luci-mod-system.json b/modules/luci-mod-system/root/usr/share/rpcd/acl.d/luci-mod-system.json
+--- a/modules/luci-mod-system/root/usr/share/rpcd/acl.d/luci-mod-system.json
++++ b/modules/luci-mod-system/root/usr/share/rpcd/acl.d/luci-mod-system.json
+@@ -14,9 +14,14 @@
+ 		},
+ 		"write": {
+ 			"file": {
++				"/etc/init.d/led turnoff all": [ "exec" ],
++				"/etc/init.d/led turnoff status": [ "exec" ],
++				"/etc/init.d/led turnoff ports": [ "exec" ],
++				"/etc/init.d/led turnon": [ "exec" ],
+ 				"/usr/sbin/uhttpd -m *": [ "exec" ]
+ 			},
+ 			"ubus": {
++				"file": [ "exec" ],
+ 				"luci": [ "setLocaltime", "setPassword" ],
+ 				"rc": [ "init" ]
+ 			},
