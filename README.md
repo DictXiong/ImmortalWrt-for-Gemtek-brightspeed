@@ -14,7 +14,7 @@
 
 ## 本仓在[上游](https://github.com/naoki66/ImmortalWrt-for-Gemtek-brightspeed)基础上加入的功能
 
-- **W1700K** 使用 UBI 2.0 布局，配备两个万兆口和两个千兆口。
+- **W1700K** 使用 UBI 2.0 布局，配备两个万兆口和两个千兆口。网关和 AP 均可在 LuCI「状态 → GPS」查看[板载卫星接收机](docs/xr1710g-full.md#w1700k-gps-and-ble)的定位和卫星信号。在「服务 → 蓝牙低功耗网关」可添加[米家温湿度计](docs/xr1710g-full.md#ble-sensors)，按需启用本地采集、MQTT 和 Home Assistant 自动发现。
 - 新增 **W1701K** 支持，适配 UBI 2.0 分区布局、两个 EN8811H 网口和三频无线。
 - 全新安装默认使用 [**MaoFan（猫点饭）**](https://github.com/DictXiong/luci-theme-maofan) 主题。仪表盘的客户端列表同时显示信号强度、上下行协商速率和实时速率。
 - 集成 [**wrtmesh**](https://github.com/DictXiong/wrtmesh)，支持有线回程下的多 AP 漫游。启用后可在仪表盘查看 Mesh 拓扑和各节点的无线客户端。

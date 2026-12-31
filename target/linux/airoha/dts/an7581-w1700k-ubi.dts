@@ -15,6 +15,8 @@
 
 	aliases {
 		serial0 = &uart1;
+		serial1 = &uart2;
+		serial2 = &hsuart3;
 		led-boot = &led_status_red;
 		led-failsafe = &led_status_blue;
 		led-upgrade = &led_status_blue;

@@ -49,12 +49,20 @@ class LocalBuildTests(unittest.TestCase):
                                .replace('phy-realtek', 'phy-airoha-en8811h').replace('old', 'new'))
         self.assertEqual(key, self.b.cache_entry('ap'))
 
-    def test_w1700k_roles_and_phy_firmware_share_the_toolchain(self):
+    def test_w1700k_roles_phy_and_gps_share_the_toolchain(self):
         self.assertEqual(set(local.VARIANTS), {f'{board}-{role}' for role in ('gateway', 'ap')
                                                for board in ('xr1710g', 'w1700k', 'w1701k')})
         key = self.b.cache_entry('ap')
         self.config.write_text(self.config.read_text().replace('xr1710g', 'w1700k-ubi') +
-                               'CONFIG_DEFAULT_rtl8261c-firmware=y\nCONFIG_PACKAGE_rtl8261c-firmware=y\n')
+                               'CONFIG_DEFAULT_rtl8261c-firmware=y\nCONFIG_PACKAGE_rtl8261c-firmware=y\n'
+                               'CONFIG_PACKAGE_ble-gateway=y\n'
+                               'CONFIG_PACKAGE_luci-app-ble-gateway=y\n'
+                               'CONFIG_PACKAGE_luci-i18n-ble-gateway-zh-cn=y\n'
+                               'CONFIG_PACKAGE_libmosquitto-ssl=y\n'
+                               'CONFIG_PACKAGE_libcares=y\n'
+                               'CONFIG_PACKAGE_gpsd=y\nCONFIG_PACKAGE_gpsd-utils=y\n'
+                               'CONFIG_PACKAGE_luci-app-gps=y\nCONFIG_PACKAGE_luci-i18n-gps-zh-cn=y\n'
+                               'CONFIG_PACKAGE_ucode-mod-socket=y\nCONFIG_PACKAGE_libusb-1.0=y\n')
         self.assertEqual(key, self.b.cache_entry('ap'))
 
     def test_changed_config_image_and_sources(self):

@@ -80,6 +80,154 @@ supply topology, SSIDs, VLANs, addresses, secrets and roaming policy. The agent
 itself has no such defaults. See [configuration ownership](dicttech-config-format.md),
 [access and maintenance](dicttech-maintenance.md), and [acceptance](dicttech-acceptance.md).
 
+## W1700K GPS and BLE
+
+Both W1700K roles include the [OpenWrt GPS page](https://github.com/openwrt/luci/commit/936c3f4bc8a246a94365e81903759698274987fc)
+under **Status → GPS**. The local package adds Simplified Chinese. The page
+shows the fix, satellites, sky plot, receiver and recent NMEA sentences.
+A receiver reporting NMEA with no fix may need a clearer view of the sky.
+Coordinates and raw NMEA are private. Only open the OpenStreetMap link if
+you want to share the position with that site.
+
+The [Airoha UART fix](https://github.com/h0m3us3r/w1700k-sdr/pull/35)
+corrects the common driver and the AN7581 high-speed clock. The console
+stays on the separate ns16550 port. Remove any previous baud rate workarounds
+from local clients when moving to this driver.
+
+| W1700K port | Module | Settings | Default owner |
+| --- | --- | --- | --- |
+| `/dev/ttyS1` | EFR32MG21 BLE network coprocessor | 115200, 8N1, no flow control | Free for one BGAPI client |
+| `/dev/ttyS2` | AG3352 GNSS | 921600, 8N1, no flow control | `gpsd` |
+
+The W1700K default in `/etc/config/gpsd` selects the onboard receiver in
+read-only mode and listens on loopback port 2947. Retained settings take
+precedence. Set `gpsd.core.enabled` to `0`, commit the configuration and
+restart the service to release the port. Use `ubus call gpsdui status`
+locally to check reception while the service owns it. No clock source is
+configured by this integration. XR1710G and W1701K Full images omit the
+GPS service and page.
+
+### BLE sensors
+
+W1700K Full AP and Gateway include `ble-gateway` and `luci-app-ble-gateway`.
+Collection and MQTT publishing are off by default. The onboard MG21 keeps
+its stock BGAPI firmware (HW 1.0, stack 4.2.1 build 342). Stop other
+clients of `/dev/ttyS1` before using the gateway.
+
+1. In **Services → BLE Gateway**, scan for sensors. A manual scan listens
+   for about 13 seconds or shares the current listening window. This works
+   with collection disabled. Results are visible for two minutes. The
+   encrypted marker means at least one frame in this scan was encrypted.
+2. Check the address and type against your device before adding it. Use
+   a stable public or random address. Configure up to 32 sensors.
+3. Choose a driver from the table below. For an encrypted device, provision
+   its key file separately. Leave the broker empty to keep readings local.
+4. Enable collection, save and apply. Check `ubus call ble-gateway status`.
+   The asynchronous method `ubus call ble-gateway scan` requests discovery
+   only. Check `status` for its result. Retry later if the radio is busy.
+
+| Driver | Method | Key policy |
+| --- | --- | --- |
+| `mibeacon` | Stock Xiaomi LYWSD03MMC (product 0x055B), MiBeacon v4/v5 broadcasts | Requires the device BindKey. Accepts only authenticated measurements. |
+| `bthome` | BTHome v2 broadcasts, including compatible custom firmware configured for BTHome | Plaintext only by default. Set `bindkey_file '1'` for encrypted data only. |
+| `lywsd03mmc` | Explicit active GATT polling of the stock Xiaomi sensor | No key file. Each poll opens a connection, subscribes to notifications and disconnects. |
+
+The two passive drivers never connect, even on key errors. Both support
+temperature, relative humidity and battery level when present. BTHome also
+supports voltage, low battery, pressure, illuminance and a second temperature.
+Unsupported BTHome object types cause the entire frame to be discarded.
+An unencrypted Xiaomi identification frame can identify the model without
+carrying any measurements. The gateway does not bind or update sensors.
+
+Here is a local-only `/etc/config/ble_gateway` example. Replace the
+synthetic address, then install the key for this sensor.
+
+```uci
+config gateway 'main'
+    option enabled '1'
+
+config device 'desk'
+    option driver 'mibeacon'
+    option name 'Desk'
+    option address '02:00:00:00:00:AB'
+    option address_type 'public'
+    option interval '300'
+```
+
+For encrypted sensors use `/etc/ble-gateway.<id>.key`. The ID is the lower-case
+address without separators, followed by `_p` for public or `_r` for random.
+The example needs `/etc/ble-gateway.0200000000ab_p.key`. Install a regular
+root-owned file with mode `0600` containing 32 hexadecimal digits with an
+optional final LF. Keep the key out of UCI, logs and firmware. Run
+`/etc/init.d/ble-gateway restart` after changing credentials or editing UCI manually.
+With wrtix, manage the UCI package, packages, service and individual secret
+files together. Restart on UCI or secret changes. Local edits may be
+overwritten at deployment.
+
+Set `interval` to 60–86400 seconds (default 300). For broadcasts it is the
+expected reporting interval. The gateway listens in shared 12.5-second
+windows and combines fresh fields within each window. It pauses scanning
+during MQTT delivery and for up to one due GATT transaction between windows.
+For GATT, the interval starts when the previous attempt finishes.
+
+- `reports` counts matching broadcasts. `encrypted` counts those with the
+  encryption flag. `accepted` counts valid new frames. `duplicates` tracks
+  suppressed repeated packet IDs or old encrypted counters. This state
+  lives in RAM and resets with the service.
+- `no_objects` indicates a frame without measurements. `key_file` indicates
+  an absent or invalid key file. `authentication` means validation failed.
+  Check the device, key and file permissions. Rejected frames never refresh
+  a reading. `seen_age` alone only indicates radio reception.
+- `last_sample` contains only the latest successful sample. For broadcasts,
+  `readings` also holds the latest value and age of each field. Fields expire
+  independently after three intervals. A device with no fresh sample goes
+  offline. A new temperature reading cannot refresh an old battery reading.
+
+### MQTT consumers
+
+Under `main`, set `host` to the broker hostname or IP address covered by its certificate.
+TLS uses the system CA bundle and defaults to port 8883. Set `port` to override it.
+For a private broker, install the PEM CA certificate in `/etc/ble-gateway.ca.crt`
+and set `ca_file '1'`. This selects only that file for the MQTT connection.
+A missing or invalid file blocks publishing. Keep TLS enabled and restart
+the service after changing the certificate. Setting `tls` to `0`
+uses cleartext and defaults to 1883. Use a dedicated account with publish
+access only to the required topics. Set `username` and `password_file '1'`
+to read a single line from `/etc/ble-gateway.password` (root, mode 0600).
+Provision this file through a secret manager and check it after upgrades.
+The file is outside UCI. Access to change the broker must be trusted.
+
+Each sensor with fresh fields publishes one JSON object per scan window
+or successful GATT poll at QoS 1 without retention.
+For the example above the default `topic` prefix gives `ble/0200000000ab_p/state`.
+Treat device IDs as private. Temperature is in °C, relative
+humidity in percent, battery voltage in mV and the timestamp in Unix seconds.
+
+```json
+{"id":"0200000000ab_p","driver":"mibeacon","timestamp":1780000000,"temperature":21.3,"humidity":47.5}
+```
+
+- Telegraf can subscribe to `ble/+/state` with `inputs.mqtt_consumer`. Use
+  `id` and `driver` as tags, `timestamp` as the Unix time key and measurements as
+  numeric fields. Skip absent fields when reports arrive separately. Match
+  the existing InfluxDB measurement and field names before switching a
+  Grafana dashboard to this source.
+- For Home Assistant enable the MQTT integration and set `discovery '1'`.
+  Each observed field has a retained config at
+  `<discovery_prefix>/sensor/ble_<id>_<field>/config` (default prefix
+  `homeassistant`). Low battery uses `binary_sensor`. Passive entities
+  subscribe to individual `ble/<id>/state/<field>` values so missing
+  fields can expire independently. GATT entities share the JSON topic.
+  After changing driver or prefix or removing a device, clear obsolete
+  configs with empty retained publications.
+- `mqtt` reports the last publish outcome independently of BLE connectivity.
+  A broker outage drops the sample from MQTT. The next sample triggers another
+  attempt. QoS 1 can deliver duplicates, so consumers should keep the device
+  ID and sample timestamp.
+
+See the [driver contract and tests](../package/dicttech/ble-gateway/README.md)
+for adding another device.
+
 ## LuCI themes
 
 Full installs the [MaoFan fork](https://github.com/DictXiong/luci-theme-maofan)

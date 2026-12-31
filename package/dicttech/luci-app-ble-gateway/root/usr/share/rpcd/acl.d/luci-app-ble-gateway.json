@@ -1,0 +1,13 @@
+{
+	"luci-app-ble-gateway": {
+		"description": "Manage the BLE sensor gateway",
+		"read": {
+			"ubus": { "ble-gateway": [ "status" ] },
+			"uci": [ "ble_gateway" ]
+		},
+		"write": {
+			"ubus": { "ble-gateway": [ "scan" ] },
+			"uci": [ "ble_gateway" ]
+		}
+	}
+}

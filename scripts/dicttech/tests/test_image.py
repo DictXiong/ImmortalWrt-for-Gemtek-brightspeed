@@ -285,6 +285,18 @@ class ImageChecks(unittest.TestCase):
         meta = metadata('ubi')
         meta['new_supported_devices'] = [board]
         meta['version']['board'] = board.replace(',', '_')
+        if model == 'w1700k':
+            nodes['/aliases'] = {'serial1': text('/soc/serial@1fbf0300'), 'serial2': text('/soc/serial@1fbe1000')}
+            nodes['/soc/serial@1fbf0300'] = {'compatible': text('airoha,en7523-uart'), 'clock-frequency': cell(7372800)}
+            nodes['/soc/serial@1fbe1000'] = {'compatible': text('airoha,an7581-hsuart'), 'clock-frequency': cell(14745600)}
+            bad = copy.deepcopy(nodes)
+            bad['/soc/serial@1fbe1000']['clock-frequency'] = cell(7372800)
+            with self.assertRaisesRegex(check.ImageError, 'serial2'):
+                check.check_tree(tree(bad), 'ubi', device=model, current=True)
+            bad = copy.deepcopy(nodes)
+            bad['/aliases']['serial1'] = bad['/aliases']['serial2']
+            with self.assertRaisesRegex(check.ImageError, 'serial1'):
+                check.check_tree(tree(bad), 'ubi', device=model, current=True)
         if model == 'w1701k':
             for port in (2, 4):
                 nodes[f'/soc/ethernet@1fb50000/ethernet@{port}']['phy-mode'] = text('2500base-x')

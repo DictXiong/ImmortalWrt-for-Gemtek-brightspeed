@@ -234,6 +234,20 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual({d['role'] for d in x['variants']},set(r.ROLES));self.assertEqual(len(list(self.output().glob('*'))),10)
         subprocess.run(['sha256sum','--check','sha256sums'],cwd=self.output(),stdout=subprocess.DEVNULL,check=True)
 
+    def test_gps_and_ble_exception_requires_the_complete_w1700k_package_set(self):
+        gps = ['gpsd', 'gpsd-utils', 'luci-app-gps', 'luci-i18n-gps-zh-cn', 'libusb-1.0-0', 'ucode-mod-socket']
+        ble = ['ble-gateway', 'luci-app-ble-gateway', 'luci-i18n-ble-gateway-zh-cn', 'libmosquitto-ssl', 'libcares']
+        lines = [name + ' - 1' for name in gps + ble]
+        for name in ble:
+            with self.assertRaisesRegex(ValueError, 'missing BLE packages'):
+                r.comparable_manifest('w1700k', [line for line in lines if line != name + ' - 1'])
+        self.assertEqual(r.comparable_manifest('w1700k', lines), set())
+        for name in gps:
+            with self.assertRaisesRegex(ValueError, 'missing GPS packages'):
+                r.comparable_manifest('w1700k', [line for line in lines if line != name + ' - 1'])
+        for board in ('xr1710g', 'w1701k'):
+            self.assertEqual(r.comparable_manifest(board, lines), {(name, '1') for name in gps + ble})
+
     def test_release_requires_all_devices_and_validates_each_role_pair(self):
         layouts = {'xr1710g': 'legacy', 'w1700k': 'ubi', 'w1701k': 'ubi'}
         common = 'kernel - 6.18~w1701kabi\nwrtix-agent - 1.0.0-r1\n'
@@ -252,13 +266,14 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'every release device'):
             self.assemble(layouts=layouts)
         rtl = 'kmod-phy-realtek - 1.0\nrtl826x-firmware - 1.0\nrtl8261c-firmware - 1.0\n'
-        self.artifact('gateway', device='w1700k', manifest=common + rtl)
+        gps = ''.join(f'{name} - 1.0\n' for name in sorted(r.GPS_PACKAGES | r.BLE_PACKAGES))
+        self.artifact('gateway', device='w1700k', manifest=common + rtl + gps)
         with self.assertRaisesRegex(ValueError, 'every release device'):
             self.assemble(layouts=layouts)
-        self.artifact('ap', device='w1700k', manifest=common + rtl, audit_recovery=False)
+        self.artifact('ap', device='w1700k', manifest=common + rtl + gps, audit_recovery=False)
         with self.assertRaisesRegex(ValueError, 'boot recovery audit'):
             self.assemble(layouts=layouts)
-        self.artifact('ap', device='w1700k', manifest=common + rtl)
+        self.artifact('ap', device='w1700k', manifest=common + rtl + gps)
         self.assemble(layouts=layouts)
         release = json.loads((self.output()/'release-pair.json').read_text())
         self.assertEqual(release['layouts'], layouts)

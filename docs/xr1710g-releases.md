@@ -38,7 +38,7 @@ python3 scripts/dicttech/build-local.py --revision HEAD --parallel 2 --jobs 10
 
 - 宿主机需要 Python 3.11+（含 `tarfile.data_filter`）、Git、curl、GNU tar、zstd、sha256sum 和本机 Docker。默认镜像名为 `xr1710g-build-env:20261030`，可用 `--image` 指定本机镜像。镜像内使用 root 和 Bash，需具备 Ubuntu 24.04 构建依赖，见 [Actions 的 Install build tools](../.github/workflows/xr1710g-release.yml)。脚本不自动拉取镜像。只对受信任的提交运行。
 - 默认缓存根目录为 `/cache/xr1710g/local-build`，可用 `--cache` 指向源码树外专用的 0700 目录。一个目录同时只允许一轮编译。首次工具链构建用 `--tool-jobs 18`，默认最多四套并发、每套 `--jobs 7`。根据可用 CPU、内存及磁盘调整并发。容器内固定工作目录为 `/build/source`。
-- `feeds/` 保存固定 Git 对象，`downloads/` 保存下载文件。`llvm/` 按 SHA-256 缓存预编译包。`toolchains/` 只打包独立引导构建安装到 `staging_dir/host` 和 `staging_dir/toolchain-*` 的主机工具、交叉编译器和库。源码构建的 LLVM 随工具链缓存，使用预编译包时则独立安装并将其哈希计入缓存键。镜像 ID、编译脚本与工具源码、生成 Linux 头文件所需的内核版本和通用补丁、有效配置参与缓存键。仅忽略版本标识、角色、设备和三款机型的 PHY 选择差异。缓存命中时校验输入和归档 SHA-256，恢复对应源码时间戳，试编 BPF 和 AArch64 程序。缓存损坏会终止本轮，可另选空缓存目录重建。
+- `feeds/` 保存固定 Git 对象，`downloads/` 保存下载文件。`llvm/` 按 SHA-256 缓存预编译包。`toolchains/` 只打包独立引导构建安装到 `staging_dir/host` 和 `staging_dir/toolchain-*` 的主机工具、交叉编译器和库。源码构建的 LLVM 随工具链缓存，使用预编译包时则独立安装并将其哈希计入缓存键。镜像 ID、编译脚本与工具源码、生成 Linux 头文件所需的内核版本和通用补丁、有效配置参与缓存键。仅忽略版本标识、角色、设备、三款机型的 PHY 选项和 W1700K 的 GPS、蓝牙采集包及其运行依赖。缓存命中时校验输入和归档 SHA-256，恢复对应源码时间戳，试编 BPF 和 AArch64 程序。缓存损坏会终止本轮，可另选空缓存目录重建。
 - 各变体分别使用 `release.py prepare` 和 `build`，独立生成签名密钥、内核、目标软件包和镜像。每套只使用其对应的 APK。完整六套还会执行 `assemble` 和校验清单复核。该入口不执行额外的 CI 浏览器、网络源码和 QEMU 回归，也不会刷机、上传或发布。
 - 每轮输出在 `runs/<运行 ID>/`。查看 `run.json`、`times.jsonl` 和 `logs/` 核对输入、各阶段时间及错误。单套产物在 `artifacts/<机型>-<角色>/`，六套汇总在 `pair/`，其中 `sha256sums` 应有 25 项（每套 4 项及一份 `release-pair.json`）。成功时清理临时源码、编译目录和签名私钥。失败保留 `work/` 供排查，该目录可能含私钥，不要复制到公开位置。
 
@@ -103,7 +103,7 @@ python3 scripts/dicttech/release.py notes --pair /tmp/xr-release-pair/release-pa
   --output /tmp/xr-release-notes.md
 ```
 
-汇总要求三个机型的两种角色全部齐全，六份产物使用相同源码、锁定 feed 和 wrtix／wrtmesh 输入。同一机型的两种角色使用相同布局、软件包清单和版本，构建配置仅允许角色开关不同。同一角色的跨机型清单仅允许 PHY 软件包和内核 ABI 标识存在差异。汇总时检查各镜像的板型、分区布局、实际角色、校验值和归档成员。若给 XR1710G 构建了 UBI 版，汇总时指定 `--xr1710g-layout ubi`。
+汇总要求三个机型的两种角色全部齐全，六份产物使用相同源码、锁定 feed 和 wrtix／wrtmesh 输入。同一机型的两种角色使用相同布局、软件包清单和版本，构建配置仅允许角色开关不同。同一角色的跨机型清单仅允许 PHY 软件包、内核 ABI 标识和 W1700K 的 GPS 与蓝牙采集相关包存在差异。W1700K 必须包含 `gpsd`、`gpsd-utils`、`luci-app-gps`、`luci-i18n-gps-zh-cn`、`ucode-mod-socket` 和 `libusb-1.0-0`。蓝牙采集还要求 `ble-gateway`、`luci-app-ble-gateway`、`luci-i18n-ble-gateway-zh-cn`、`libmosquitto-ssl` 和 `libcares`。离线构建需要提前缓存锁定版本的 Mosquitto、c-ares 和 cJSON 源码。汇总时检查各镜像的板型、分区布局、实际角色、校验值和归档成员。若给 XR1710G 构建了 UBI 版，汇总时指定 `--xr1710g-layout ubi`。
 
 附件前缀为 `immortalwrt-{device}-{role}-{layout}-{YYYYMMDD}-{commit}`。各组合提供 ITB、配套固件／APK 归档、精确源码及来源 JSON。`source.json` 和 `release-pair.json` 使用 schema 6，记录 `device`、`role`、分区布局和固定构建输入。镜像、软件包和内核模块按机型及构建配套使用。GitHub 自动源码包对应主标签。
 

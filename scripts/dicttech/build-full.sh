@@ -78,6 +78,10 @@ if [[ $device != xr1710g ]]; then
  sed -i '/^CONFIG_VERSION_DIST=/d' .config
  printf 'CONFIG_VERSION_DIST="%s"\n' "$version_dist" >> .config
 fi
+if [[ $device == w1700k ]]; then
+ printf '%s\n' 'CONFIG_PACKAGE_luci-app-gps=y' 'CONFIG_PACKAGE_luci-i18n-gps-zh-cn=y' \
+  'CONFIG_PACKAGE_luci-app-ble-gateway=y' 'CONFIG_PACKAGE_luci-i18n-ble-gateway-zh-cn=y' >> .config
+fi
 if [[ $role == ap ]]; then
  printf '%s\n' 'CONFIG_XR1710G_DEFAULT_ROLE_AP=y' >> .config
 else
@@ -130,6 +134,22 @@ staging_dir/host/bin/unsquashfs4 -no-progress -no-xattrs -excludes \
  -d "$audit/rootfs" "$audit/rootfs.squashfs" dev >"$audit/unsquashfs.log"
 grep -Fx "DISTRIB_DESCRIPTION='$version_dist $version'" "$audit/rootfs/etc/openwrt_release"
 grep -Fx "PRETTY_NAME=\"$version_dist $version\"" "$audit/rootfs/etc/os-release"
+if [[ $device == w1700k ]]; then
+ cmp feeds/packages/utils/gpsd/files/gpsd.w1700k "$audit/rootfs/etc/config/gpsd"
+ test -L "$audit/rootfs/etc/rc.d/S50gpsd"
+ test -s "$audit/rootfs/www/luci-static/resources/view/gps.js"
+ test -s "$audit/rootfs/usr/share/rpcd/ucode/gpsdui"
+ cmp package/dicttech/ble-gateway/files/ble_gateway "$audit/rootfs/etc/config/ble_gateway"
+ test -L "$audit/rootfs/etc/rc.d/S97ble-gateway"
+ test -x "$audit/rootfs/usr/libexec/rpcd/ble-gateway"
+ test -s "$audit/rootfs/www/luci-static/resources/view/ble-gateway.js"
+ test -s "$audit/rootfs/usr/share/rpcd/acl.d/luci-app-ble-gateway.json"
+ test ! -e "$audit/rootfs/etc/ble-gateway.password"
+ test -z "$(find "$audit/rootfs/etc" -name 'ble-gateway.*.key' -print -quit)"
+else
+ test ! -e "$audit/rootfs/usr/libexec/rpcd/ble-gateway"
+ test ! -e "$audit/rootfs/etc/config/ble_gateway"
+fi
 python3 scripts/dicttech/check-rootfs.py --role "$role" --rootfs "$audit/rootfs" \
  --manifest "bin/targets/airoha/an7581/$prefix.manifest" \
  --output "${image%.itb}.rootfs.audit.json"
