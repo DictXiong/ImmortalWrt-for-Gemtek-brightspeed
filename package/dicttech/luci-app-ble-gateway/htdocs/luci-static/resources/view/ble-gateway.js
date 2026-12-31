@@ -98,12 +98,16 @@ return view.extend({
 			return o;
 		}
 		flag(s, 'enabled', _('Enable collection'), '0');
-		let o = s.option(form.Value, 'host', _('MQTT broker'), _('Leave empty for local readings only.'));
-		o.datatype = 'host';
-		o = s.option(form.Value, 'port', _('Port'));
+		const broker = s.option(form.Value, 'host', _('MQTT broker'), _('Leave empty for local readings only.'));
+		broker.datatype = 'host';
+		let o = s.option(form.Value, 'port', _('Port'));
 		o.datatype = 'port';
 		o.placeholder = _('8883 with TLS, otherwise 1883');
-		flag(s, 'tls', _('Verify broker with TLS'), '1');
+		const tls = flag(s, 'tls', _('Verify broker with TLS'), '1');
+		const ca = flag(s, 'ca_file', _('Use dedicated MQTT CA'), '0');
+		ca.description = _('Trust only /etc/ble-gateway.ca.crt instead of the system CA bundle.');
+		ca.validate = sid => ca.formvalue(sid) !== '1' || (tls.formvalue(sid) === '1' && !!broker.formvalue(sid)) ||
+			_('A dedicated CA requires TLS and a broker.');
 		s.option(form.Value, 'username', _('Username'));
 		o = flag(s, 'password_file', _('Use password file'), '0');
 		o.description = _('Read /etc/ble-gateway.password (root, mode 0600). Requires a username.');

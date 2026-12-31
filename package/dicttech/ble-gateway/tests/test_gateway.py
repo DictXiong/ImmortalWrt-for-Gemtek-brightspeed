@@ -10,6 +10,7 @@ import pty
 import select
 import shlex
 import socket
+import ssl
 import struct
 import subprocess
 import tempfile
@@ -160,6 +161,8 @@ class Gateway(unittest.TestCase):
             HEADER + DEVICE + DEVICE.replace("desk", "other"),
             HEADER + " option topic 'home/#'\n" + DEVICE,
             HEADER + " option discovery '1'\n" + DEVICE,
+            HEADER + " option ca_file '1'\n" + DEVICE,
+            HEADER + " option host 'localhost'\n option tls '0'\n option ca_file '1'\n" + DEVICE,
         ):
             self.start(invalid)
             self.finish(1)
@@ -495,6 +498,60 @@ class Gateway(unittest.TestCase):
             self.reading()
             self.finish()
             self.assertEqual(self.state()[0]["mqtt"], "credentials")
+
+    def test_broker_private_ca_and_ip(self):
+        def certificate(ip, name):
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                 "ec_paramgen_curve:P-256", "-nodes", "-days", "1", "-subj",
+                 "/CN=broker", "-addext", f"subjectAltName=IP:{ip}",
+                 "-keyout", name + ".key", "-out", name + ".crt"],
+                cwd=self.root, check=True, stderr=subprocess.PIPE,
+            )
+
+        certificate("127.0.0.1", "broker")
+        certificate("127.0.0.2", "other")
+        ca = self.root / "mqtt.ca.crt"
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.settimeout(4)
+            server.listen()
+            config = (
+                HEADER + f" option host '127.0.0.1'\n option port '{server.getsockname()[1]}'\n"
+                " option ca_file '1'\n" + DEVICE
+            )
+            self.start(config)
+            self.reading()
+            self.finish()
+            self.assertEqual(self.state()[0]["mqtt"], "tls")
+            for cert, trusted, ok in (
+                ("broker", "other", False),
+                ("other", "other", False),
+                ("broker", "broker", True),
+            ):
+                with self.subTest(cert=cert, trusted=trusted):
+                    ca.write_bytes((self.root / (trusted + ".crt")).read_bytes())
+                    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                    tls.load_cert_chain(self.root / (cert + ".crt"), self.root / (cert + ".key"))
+                    self.start(config)
+                    self.reading()
+                    conn, _ = server.accept()
+                    with conn:
+                        conn.settimeout(3)
+                        if not ok:
+                            with self.assertRaises(ssl.SSLError):
+                                tls.wrap_socket(conn, server_side=True)
+                        else:
+                            with tls.wrap_socket(conn, server_side=True) as sock, sock.makefile("rb") as stream:
+                                self.assertEqual(mqtt_frame(stream)[0], 0x10)
+                                sock.sendall(b"\x20\x02\0\0")
+                                kind, data = mqtt_frame(stream)
+                                self.assertEqual(kind, 0x32)
+                                mid = 2 + int.from_bytes(data[:2], "big")
+                                self.assertEqual(data[2:mid], b"ble/0200000000ab_p/state")
+                                sock.sendall(b"\x40\x02" + data[mid : mid + 2])
+                    self.finish()
+                    self.assertEqual(self.state()[0]["mqtt"], "ok" if ok else "transport")
 
     def test_real_mqtt_and_discovery(self):
         with socket.socket() as temp:

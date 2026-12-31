@@ -89,12 +89,14 @@ int configure(struct broker *b, struct device *devices) {
     b->topic = option(main, "topic", "ble");
     b->username = option(main, "username", "");
     b->tls = number(main, "tls", "1", 0, 1);
+    b->ca_file = number(main, "ca_file", "0", 0, 1);
     b->password = number(main, "password_file", "0", 0, 1);
     b->port = number(main, "port", b->tls ? "8883" : "1883", 1, 65535);
     bool discovery = number(main, "discovery", "0", 0, 1);
     b->discovery = discovery ? option(main, "discovery_prefix", "homeassistant") : "";
     if (strlen(b->host) > 253 || strpbrk(b->host, " \r\n\t/@") || strlen(b->username) > 128 ||
         !topic(b->topic) || (b->password && !*b->username) ||
+        (b->ca_file && (!b->tls || !*b->host)) ||
         (discovery && (!*b->host || !topic(b->discovery))))
         return -1;
     int n = 0;

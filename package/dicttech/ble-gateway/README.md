@@ -39,7 +39,8 @@ The transport checks the opened peer before dispatching the callback.
 Build all `src/*.c` with `-DTEST_PTY`, the OpenWrt target headers and
 `-luci -ljson-c -lmosquitto -lcrypto`. Set `BLE_TEST_COMMAND` to the absolute binary
 path or a QEMU command with the target loader, libraries and binary. Set
-`MOSQUITTO` to a native broker binary if it is outside PATH. Run
+`MOSQUITTO` to a native broker binary if it is outside PATH. Install the OpenSSL
+CLI for the temporary broker certificates. Run
 `python3 tests/test_gateway.py`. The suite creates private temporary
 directories, uses pseudo-terminals and starts a loopback-only test broker.
 The production binary has no environment override for the UART or secrets.

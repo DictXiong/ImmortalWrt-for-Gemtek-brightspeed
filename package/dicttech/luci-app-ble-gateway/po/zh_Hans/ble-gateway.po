@@ -91,6 +91,15 @@ msgstr "端口"
 msgid "8883 with TLS, otherwise 1883"
 msgstr "使用 TLS 时默认 8883，否则为 1883"
 
+msgid "Use dedicated MQTT CA"
+msgstr "使用 MQTT 专用 CA"
+
+msgid "Trust only /etc/ble-gateway.ca.crt instead of the system CA bundle."
+msgstr "仅信任 /etc/ble-gateway.ca.crt 中的 CA，系统证书库保持不变。"
+
+msgid "A dedicated CA requires TLS and a broker."
+msgstr "使用专用 CA 时需要开启 TLS 并指定服务器。"
+
 msgid "Verify broker with TLS"
 msgstr "通过 TLS 校验服务器"
 

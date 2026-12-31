@@ -99,8 +99,8 @@ static int deliver(const struct broker *b, const struct device *d) {
         return 1;
     if (!credentials(m, b))
         return 2;
-    if (b->tls &&
-        mosquitto_tls_set(m, "/etc/ssl/certs/ca-certificates.crt", NULL, NULL, NULL, NULL))
+    const char *ca = b->ca_file ? MQTT_CA : "/etc/ssl/certs/ca-certificates.crt";
+    if (b->tls && mosquitto_tls_set(m, ca, NULL, NULL, NULL, NULL))
         return 3;
     mosquitto_connect_callback_set(m, on_connect);
     mosquitto_publish_callback_set(m, on_publish);

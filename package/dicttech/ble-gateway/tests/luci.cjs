@@ -16,6 +16,7 @@ const main = {
   enabled: '0',
   topic: 'ble',
   tls: '1',
+  ca_file: '0',
   password_file: '0',
   discovery: '0',
   discovery_prefix: 'homeassistant',
@@ -144,9 +145,11 @@ function call(q) {
       .first()
       .check();
     await page.locator('input[id="widget.cbid.ble_gateway.main.host"]').fill('mqtt.example.test');
+    await page.locator('[id="cbid.ble_gateway.main.ca_file"] input[type=checkbox],input[id="widget.cbid.ble_gateway.main.ca_file"]').first().check();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForTimeout(600);
     assert.equal(values.main.enabled, '1');
+    assert.equal(values.main.ca_file, '1');
     assert.equal(values.main.host, 'mqtt.example.test');
     Object.assign(state, {
       running: true,

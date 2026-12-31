@@ -185,8 +185,12 @@ For GATT, the interval starts when the previous attempt finishes.
 
 ### MQTT consumers
 
-Under `main`, set `host` to the broker hostname. TLS uses the system CA bundle
-and defaults to port 8883. Set `port` to override it. Setting `tls` to `0`
+Under `main`, set `host` to the broker hostname or IP address covered by its certificate.
+TLS uses the system CA bundle and defaults to port 8883. Set `port` to override it.
+For a private broker, install the PEM CA certificate in `/etc/ble-gateway.ca.crt`
+and set `ca_file '1'`. This selects only that file for the MQTT connection.
+A missing or invalid file blocks publishing. Keep TLS enabled and restart
+the service after changing the certificate. Setting `tls` to `0`
 uses cleartext and defaults to 1883. Use a dedicated account with publish
 access only to the required topics. Set `username` and `password_file '1'`
 to read a single line from `/etc/ble-gateway.password` (root, mode 0600).

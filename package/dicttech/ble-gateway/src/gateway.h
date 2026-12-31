@@ -9,9 +9,11 @@
 #ifdef TEST_PTY
 #define RUN "."
 #define PASSWORD "./mqtt.password"
+#define MQTT_CA "./mqtt.ca.crt"
 #else
 #define RUN "/var/run/ble-gateway"
 #define PASSWORD "/etc/ble-gateway.password"
+#define MQTT_CA "/etc/ble-gateway.ca.crt"
 #endif
 #define MAX_DEVICES 32
 #define DISCOVERY_TTL 120
@@ -62,7 +64,7 @@ struct device {
 struct broker {
     const char *host, *topic, *username, *discovery;
     int port;
-    bool tls, password;
+    bool tls, ca_file, password;
 };
 const char *gatt_notify(int fd, const byte *service, const byte *characteristic, byte *value,
                         int len);
