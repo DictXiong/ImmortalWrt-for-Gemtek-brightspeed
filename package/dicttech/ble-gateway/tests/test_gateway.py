@@ -30,6 +30,14 @@ DEVICE = """config device 'desk'
 """
 MI = DEVICE.replace("lywsd03mmc", "mibeacon")
 BT = DEVICE.replace("lywsd03mmc", "bthome")
+QP = DEVICE.replace("lywsd03mmc", "qingping")
+GV = DEVICE.replace("lywsd03mmc", "govee")
+TP = DEVICE.replace("lywsd03mmc", "thermopro")
+AIR = "16cdfd880eab00000000020104f100be01120409000f0013027d03"
+GV_NAME = b"\x09GVH5102_0123".hex()
+GV_DATA = "ff0100010103465464"
+TP_NAME = b"\x09TP357 (ABCD)".hex()
+TP_DATA = "ffc2170127022c"
 # Independent AESCCM fixtures, synthetic key bytes 0..15, tag length 4.
 MI_TH = "1695fe58595b0501ab000000000279a5707fe3fc401000009f653013"
 MI_BAT = "1695fe58595b0502ab000000000227309205100000f8bf19ac"
@@ -156,6 +164,7 @@ class Gateway(unittest.TestCase):
         for invalid in (
             HEADER,
             HEADER + DEVICE.replace("60", "59"),
+            *(HEADER + dev + " option bindkey_file '1'\n" for dev in (QP, GV, TP)),
             HEADER + DEVICE.replace("AB", "GG"),
             HEADER + DEVICE.replace("lywsd03mmc", "unknown"),
             HEADER + DEVICE + DEVICE.replace("desk", "other"),
@@ -204,6 +213,7 @@ class Gateway(unittest.TestCase):
                     address="02:00:00:00:00:AB",
                     address_type="public",
                     driver="mibeacon",
+                    model="LYWSD03MMC",
                     encrypted=True,
                     rssi=-56,
                 )
@@ -220,8 +230,10 @@ class Gateway(unittest.TestCase):
         self.answer(5, 3, b"\x01\x02")
 
     def advertise(self, raw, addr=MAC, kind=1):
-        ad = bytes.fromhex(raw)
-        data = bytes([len(ad)]) + ad
+        self.report(raw, addr=addr, kind=kind)
+
+    def report(self, *parts, addr=MAC, kind=1, tail=b""):
+        data = b"".join(bytes([len(ad)]) + ad for ad in map(bytes.fromhex, parts)) + tail
         prefix = bytearray({0: 18, 1: 17, 2: 26}[kind])
         prefix[1:8] = addr
         prefix[13 if kind == 1 else 9] = 200
@@ -275,6 +287,131 @@ class Gateway(unittest.TestCase):
         self.assertNotIn(
             bytes(range(16)).hex(), str(self.state()) + str(self.rpc("status"))
         )
+
+    def test_xiaomi_models_authenticated(self):
+        self.key()
+        for model, ad, expected in (
+            ("LYWSD02MMC", "1695fe5859e41601ab00000000025a61d4aa01000020d01e0f", {"humidity": 43}),
+            ("LYWSD02MMC", "1695fe5859422502ab0000000002b8fa92e045d7740100004fea17dc", {"temperature": 26.1}),
+            ("MJWSD06MMC", "1695fe5859b55503ab00000000025d8131e09adf4e010000db34eb3d", {"temperature": -3.4}),
+            ("MJWSD06MMC", "1695fe5859ea5b04ab000000000266cb34f7010000c89bf774", {"humidity": 35}),
+        ):
+            with self.subTest(model=model):
+                self.start(HEADER + MI)
+                self.begin_scan()
+                self.advertise(ad[:-2] + "ff")
+                self.advertise(ad)
+                self.advertise(ad)
+                self.answer(5, 5)
+                self.finish()
+                d = self.state()[0]
+                self.assertEqual((d["model"], d["accepted"], d["duplicates"]), (model, 1, 1))
+                self.assertEqual(d["encrypted"], 3)
+                for k, value in expected.items():
+                    self.assertEqual(d["last_sample"][k], value)
+
+    def test_qingping_models_and_tlv(self):
+        for pid, model in (("07", "CGG1"), ("4f", "CGG3"), ("0c", "CGD1"), ("10", "CGDK2"),
+                           ("09", "CGP1W"), ("18", "CGP23W"), ("33", "CGP22C"), ("24", "CGDN1")):
+            with self.subTest(model=model):
+                self.start(HEADER + QP)
+                self.begin_scan()
+                mac = "000000000000" if pid == "10" else "ab0000000002"
+                ad = "16cdfd88" + pid + mac + "0104dfff2c020201470f0107"
+                self.advertise(ad)
+                self.advertise(ad)
+                self.answer(5, 5)
+                self.finish()
+                d = self.state()[0]
+                self.assertEqual((d["model"], d["accepted"], d["duplicates"]), (model, 1, 1))
+                self.assertEqual(d["last_sample"]["temperature"], -3.3)
+                self.assertEqual(d["last_sample"]["humidity"], 55.6)
+                self.assertEqual(d["last_sample"]["battery"], 71)
+
+    def test_qingping_split_co2(self):
+        self.start(HEADER + QP)
+        self.begin_scan()
+        prefix = "16cdfd085dab0000000002"
+        self.advertise(prefix + "13027d0302016418022201")
+        self.advertise(prefix + "01040d010e0202016418022201")
+        self.answer(5, 5)
+        self.finish()
+        d = self.state()[0]
+        self.assertEqual(d["accepted"], 2)
+        self.assertEqual(d["last_sample"]["co2"], 893)
+        self.assertEqual(d["last_sample"]["temperature"], 26.9)
+        self.assertEqual(d["last_sample"]["humidity"], 52.6)
+
+    def test_qingping_model_and_fields(self):
+        self.start(HEADER + QP)
+        self.begin_scan()
+        prefix = "16cdfd8809ab0000000002"
+        self.advertise(prefix + "070272260904000001000201ff")
+        self.advertise(AIR)
+        self.answer(5, 5)
+        self.finish()
+        d = self.state()[0]
+        self.assertEqual((d["model"], d["accepted"], d["error"]), ("CGP1W", 1, "model"))
+        self.assertEqual(d["last_sample"]["pressure"], 984.2)
+        self.assertEqual(d["last_sample"]["illuminance"], 65536)
+        self.assertNotIn("battery", d["last_sample"])
+        self.assertNotIn("co2", d["last_sample"])
+
+    def test_manufacturer_reports(self):
+        for dev, name, data, model, temperature, humidity, battery in (
+            (GV, GV_NAME, GV_DATA, "H5102", 21.4, 61.2, 100),
+            (GV, b"\x09GVH5100_ABCD".hex(), GV_DATA, "H5100", 21.4, 61.2, 100),
+            (GV, b"\x09GVH5075_FF00".hex(), "ff88ec0081c2896400", "H5075", -11.5, 33.7, 100),
+            (TP, TP_NAME, TP_DATA, "TP357", 27.9, 39, 100),
+            (TP, b"\x09TP359 (FEDC)".hex(), "ffc2d5ff39012c", "TP359", -4.3, 57, 50),
+        ):
+            with self.subTest(model=model):
+                self.start(HEADER + dev)
+                self.begin_scan()
+                self.assertEqual(self.rpc("scan")["result"], "started")
+                uuids = ["0388ec"] if dev == GV else []
+                self.report(data, *uuids, name, kind=2)
+                self.report(name, *uuids, data)
+                self.answer(5, 5)
+                self.finish()
+                d = self.state()[0]
+                self.assertEqual((d["model"], d["accepted"]), (model, 2))
+                sample = d["last_sample"]
+                self.assertEqual((sample["temperature"], sample["humidity"], sample["battery"]),
+                                 (temperature, humidity, battery))
+                found, = self.rpc("status")["scan"]["found"].values()
+                self.assertEqual(found["model"], model)
+                self.assertFalse(found["encrypted"])
+
+    def test_reject_partial_ambiguous_or_invalid_reports(self):
+        for dev in (GV, TP, QP):
+            with self.subTest(device=dev):
+                self.start(HEADER + dev)
+                self.begin_scan()
+                self.report(GV_NAME, "0388ec")
+                self.report("0388ec", GV_DATA)
+                self.report(GV_NAME, "0388ec", GV_DATA, GV_DATA)
+                self.report("0388ec", GV_DATA, GV_NAME, GV_NAME)
+                self.report(GV_NAME, "0388ec", GV_DATA[:-2] + "e4")
+                self.report(GV_NAME, "030000", GV_DATA)
+                self.report("0388ec", b"\x09GVH5106_0123".hex(), GV_DATA)
+                self.report(TP_NAME, TP_DATA, tail=b"\x03\xff")
+                self.report(TP_NAME, TP_DATA, addr=SECOND)
+                self.report(TP_NAME, "ffc2170165022c")
+                self.report(b"\x09TP357S (ABC)".hex(), TP_DATA)
+                self.report(b"\x09TP357 (????)".hex(), TP_DATA)
+                self.report(b"\x09GVH5102_ZZZZ".hex(), "0388ec", GV_DATA)
+                self.advertise(AIR + "0f01010f0102")
+                self.advertise(AIR[:-2])
+                self.advertise(AIR + "13020100")
+                self.advertise("16cdfd0807ac00000000020104f100be01")
+                self.advertise("16cdfd0807ab00000000020104f100be01020165")
+                self.advertise("16cdfd085dab000000000218022201")
+                self.answer(5, 5)
+                self.finish()
+                d = self.state()[0]
+                self.assertEqual(d["accepted"], 0)
+                self.assertNotIn("last_sample", d)
 
     def test_bthome_authenticated_split_and_repeat(self):
         self.key()
@@ -340,6 +477,48 @@ class Gateway(unittest.TestCase):
                 self.assertEqual(
                     next(iter(found.values()))["encrypted"], case != "no_objects"
                 )
+
+    def test_scan_stop_with_trailing_split_report(self):
+        # The MG21 may start an event immediately after its stop response.
+        del self.options["env"]["ONCE"]
+        self.key()
+        self.start(HEADER + MI)
+        self.begin_scan()
+        self.assertTrue(select.select([self.m], [], [], 4)[0])
+        self.assertEqual(os.read(self.m, 100), packet(5, 5, b""))
+        ad = bytes.fromhex(MI_TH)
+        data = b"\0" + MAC + bytes(9) + bytes([len(ad) + 1, len(ad)]) + ad
+        event = packet(5, 1, data, 160)
+        os.write(self.m, packet(5, 5, b"\0\0") + event[:2])
+        time.sleep(0.015)
+        os.write(self.m, event[2:])
+        self.begin_scan()
+        d = self.state()[0]
+        self.assertEqual(d["accepted"], 1)
+        self.assertEqual(d["last_sample"]["temperature"], -6.1)
+        self.assertNotIn("error", d)
+        self.p.terminate()
+        self.answer(5, 5)
+        self.finish()
+
+    def test_passive_handshake_failure_and_recovery(self):
+        del self.options["env"]["ONCE"]
+        self.key()
+        self.start(HEADER + MI)
+        self.answer(1, 0, reply=b"\x01\x00")
+        self.begin_scan()
+        d = self.state()[0]
+        self.assertEqual(d["error"], "bgapi")
+        self.assertNotIn("last_sample", d)
+        self.advertise(MI_TH)
+        self.answer(5, 5)
+        self.begin_scan()
+        d = self.state()[0]
+        self.assertEqual(d["accepted"], 1)
+        self.assertNotIn("error", d)
+        self.p.terminate()
+        self.answer(5, 5)
+        self.finish()
 
     def test_passive_field_expiry_is_independent(self):
         del self.options["env"]["ONCE"]
@@ -626,6 +805,22 @@ class Gateway(unittest.TestCase):
                     self.assertEqual(cfg["state_topic"], topic + "/" + field)
                     self.assertEqual(data[cfg["state_topic"]], data[topic][field])
                 self.assertNotIn("battery", data[topic])
+                self.start(config + QP)
+                self.begin_scan()
+                self.advertise(AIR)
+                self.answer(5, 5)
+                self.finish()
+                data = messages(stream, 11, False)
+                for field, cls, unit, val in (
+                    ("co2", "carbon_dioxide", "ppm", 893),
+                    ("pm25", "pm25", "µg/m³", 9),
+                    ("pm10", "pm10", "µg/m³", 15),
+                ):
+                    cfg = data[f"homeassistant/sensor/ble_0200000000ab_p_{field}/config"]
+                    self.assertEqual((cfg["device_class"], cfg["unit_of_measurement"]), (cls, unit))
+                    self.assertEqual(cfg["device"]["model"], "CGDN1")
+                    self.assertEqual(data[cfg["state_topic"]], val)
+                    self.assertEqual(data[topic][field], val)
         finally:
             server.terminate()
             server.wait(timeout=3)

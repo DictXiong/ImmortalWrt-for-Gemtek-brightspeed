@@ -67,8 +67,8 @@ msgstr "扫描中…"
 msgid "BLE Gateway"
 msgstr "蓝牙低功耗网关"
 
-msgid "BTHome and MiBeacon use passive scanning. Only active GATT initiates connections."
-msgstr "BTHome 和 MiBeacon 被动接收广播。仅主动 GATT 会发起连接。"
+msgid "Broadcast sensors use passive scanning. Only active GATT initiates connections."
+msgstr "广播型传感器使用被动扫描。仅主动 GATT 会发起连接。"
 
 msgid "Collection"
 msgstr "数据采集"
@@ -201,3 +201,15 @@ msgstr "被动接收超过三个间隔无新数据即过期。主动 GATT 每次
 
 msgid "Encrypted"
 msgstr "加密"
+
+msgid "Model"
+msgstr "型号"
+
+msgid "Carbon dioxide"
+msgstr "二氧化碳"
+
+msgid "PM2.5"
+msgstr "PM2.5"
+
+msgid "PM10"
+msgstr "PM10"

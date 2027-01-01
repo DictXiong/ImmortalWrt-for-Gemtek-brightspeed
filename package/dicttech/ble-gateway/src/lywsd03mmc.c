@@ -3,8 +3,9 @@
 #include <stdio.h>
 
 // MiBeacon product 0x055b. No decryption or bind key is needed for GATT.
-static bool matches(const byte *ad, int len) {
-    if (len < 8 || ad[0] != 0x16 || u16(ad + 1) != 0xfe95 || u16(ad + 5) != 0x055b)
+static bool matches(struct advertisement *report) {
+    const byte *ad = report->data;
+    if (report->len < 8 || ad[0] != 0x16 || u16(ad + 1) != 0xfe95 || u16(ad + 5) != 0x055b)
         return false;
     int version = ad[4] >> 4;
     return version >= 2 && version <= 5;

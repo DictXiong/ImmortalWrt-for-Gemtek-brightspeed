@@ -35,18 +35,27 @@ static inline void putnum(json_object *obj, const char *key, int64_t value) {
 struct field {
     const char *key, *label, *unit, *device_class;
 };
+// The name and AD structure belong to the same report and expire with it.
+// A match may supply a static model name and a protocol-specific encryption flag.
+struct advertisement {
+    const byte *data, *name, *uuids;
+    int len, name_len, uuid_len;
+    const char *model;
+    bool encrypted;
+};
 struct device;
 struct driver {
     const char *id, *model, *manufacturer;
-    bool (*matches)(const byte *ad, int len);
+    bool (*matches)(struct advertisement *ad);
     const char *(*read)(int fd, json_object *sample);
     const struct field *fields;
     const char *(*decode)(struct device *, const byte *, int, json_object *);
 };
-extern const struct driver lywsd03mmc, mibeacon, bthome;
+extern const struct driver lywsd03mmc, mibeacon, bthome, qingping, govee, thermopro;
+bool reading(json_object *o, const char *field, double value);
 extern const struct driver *const drivers[];
 struct device {
-    const char *name;
+    const char *name, *model;
     byte address[7]; // BGAPI wire order, followed by address type
     const struct driver *driver;
     int interval;

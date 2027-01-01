@@ -38,6 +38,8 @@ static void snapshot(const struct device *devices, int n) {
         putstr(item, "id", id);
         putstr(item, "name", d->name);
         putstr(item, "driver", d->driver->id);
+        if (d->model)
+            putstr(item, "model", d->model);
         putstr(item, "status",
                !d->sample                               ? (d->error ? "offline" : "waiting")
                : ms() - d->last >= 3000LL * d->interval ? "offline"

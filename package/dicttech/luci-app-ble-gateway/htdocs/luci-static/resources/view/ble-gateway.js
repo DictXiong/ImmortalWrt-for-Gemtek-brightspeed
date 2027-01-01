@@ -36,10 +36,10 @@ function readings(s) {
 		});
 		if (d.reports != null)
 			values.push(E('div', {}, [ _('Frames received / accepted'), ' ', d.reports, ' / ', d.accepted ]));
-		return [ d.name, d.id, result, v ? new Date(v.timestamp * 1000).toLocaleString() : '—',
+		return [ d.name, d.model || d.driver, d.id, result, v ? new Date(v.timestamp * 1000).toLocaleString() : '—',
 			values.length ? E('div', {}, values) : '—', d.mqtt || '—' ];
 	});
-	return table([ _('Name'), _('ID'), _('Status'), _('Last success'), _('Measurements'), 'MQTT' ], rows);
+	return table([ _('Name'), _('Model'), _('ID'), _('Status'), _('Last success'), _('Measurements'), 'MQTT' ], rows);
 }
 
 function addDevice(m, device) {
@@ -71,7 +71,7 @@ function panel(m, s, busy) {
 		else {
 			const found = Object.values(s.scan.found || {});
 			nodes.push(found.length ? table([ _('Driver'), _('Address'), _('Address type'), 'RSSI', '' ],
-				found.map(d => [ d.driver + (d.encrypted ? ' (' + _('Encrypted') + ')' : ''), d.address, d.address_type, d.rssi + ' dBm',
+				found.map(d => [ (d.model ? d.model + ' · ' : '') + d.driver + (d.encrypted ? ' (' + _('Encrypted') + ')' : ''), d.address, d.address_type, d.rssi + ' dBm',
 					E('button', { 'class': 'btn', 'type': 'button', 'disabled': m.readonly || null,
 						'click': ui.createHandlerFn(null, () => addDevice(m, d)) }, [ _('Add') ]) ]))
 				: E('p', {}, [ _('No supported devices found.') ]));
@@ -89,7 +89,7 @@ return view.extend({
 
 	render(data) {
 		const m = new form.Map(config, _('BLE Gateway'),
-			_('BTHome and MiBeacon use passive scanning. Only active GATT initiates connections.'));
+			_('Broadcast sensors use passive scanning. Only active GATT initiates connections.'));
 		const s = m.section(form.NamedSection, 'main', 'gateway', _('Collection'));
 		function flag(section, key, title, initial) {
 			const o = section.option(form.Flag, key, title);

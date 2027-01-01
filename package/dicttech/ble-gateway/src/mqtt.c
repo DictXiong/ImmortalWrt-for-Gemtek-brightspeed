@@ -40,7 +40,7 @@ static bool announce(struct mosquitto *m, const struct broker *b, const struct d
     putstr(dev, "identifiers", id);
     putstr(dev, "name", d->name);
     putstr(dev, "manufacturer", d->driver->manufacturer);
-    putstr(dev, "model", d->driver->model);
+    putstr(dev, "model", d->model ? d->model : d->driver->model);
     json_object_object_add(cfg, "device", dev);
     putstr(cfg, "unique_id", unique);
     if (d->driver->decode) {

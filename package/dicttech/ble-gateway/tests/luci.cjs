@@ -31,6 +31,12 @@ const state = {
       { key: 'temperature', label: 'Temperature', unit: '°C' },
       { key: 'battery', label: 'Battery', unit: '%' },
     ] },
+    qingping: { model: 'Qingping', passive: true, fields: [
+      { key: 'co2', label: 'Carbon dioxide', unit: 'ppm' },
+      { key: 'pm25', label: 'PM2.5', unit: 'µg/m³' },
+    ] },
+    govee: { model: 'Govee', passive: true, fields: [] },
+    thermopro: { model: 'ThermoPro', passive: true, fields: [] },
     lywsd03mmc: {
       model: 'LYWSD03MMC',
       manufacturer: 'Xiaomi',
@@ -43,6 +49,7 @@ const state = {
   },
 };
 const found = {
+  b: { address: '02:00:00:00:00:CD', address_type: 'random', driver: 'qingping', model: 'CGDN1', encrypted: false, rssi: -53 },
   a: { address: '02:00:00:00:00:AB', address_type: 'public', driver: 'mibeacon', encrypted: true, rssi: -66 },
 };
 function call(q) {
@@ -138,6 +145,13 @@ function call(q) {
     await page.locator('tr').filter({ hasText: '-66 dBm' }).getByRole('button', { name: 'Add' }).click();
     await page.waitForTimeout(450);
     assert.equal(Object.keys(values).length, 2);
+    await page.locator('tr').filter({ hasText: 'CGDN1 · qingping' }).getByRole('button', { name: 'Add' }).click();
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll('input')).some((e) => e.value === '02:00:00:00:00:CD'),
+    );
+    assert.equal(values.cfg2.driver, 'qingping');
+    assert.equal(values.cfg2.address_type, 'random');
+    assert.equal(values.cfg2.bindkey_file, undefined);
     await page
       .locator(
         '[id="cbid.ble_gateway.main.enabled"] input[type=checkbox],input[id="widget.cbid.ble_gateway.main.enabled"]',
@@ -155,6 +169,11 @@ function call(q) {
       running: true,
       devices: [
         {
+          driver: 'qingping', model: 'CGDN1', id: '0200000000cd_r', name: 'Air', status: 'online',
+          last_sample: { timestamp: 1780000000, co2: 893, pm25: 9 },
+          reports: 1, accepted: 1, mqtt: 'ok',
+        },
+        {
           driver: 'mibeacon',
           id: '0200000000ab_p',
           name: '<sensor>',
@@ -168,6 +187,9 @@ function call(q) {
     });
     await page.getByText('Temperature -3.18 °C').waitFor();
     await page.getByText('Battery 84 % (2 s)').waitFor();
+    await page.getByText('CGDN1', { exact: true }).waitFor();
+    await page.getByText('Carbon dioxide 893 ppm').waitFor();
+    await page.getByText('PM2.5 9 µg/m³').waitFor();
     await page.setViewportSize({ width: 390, height: 850 });
     assert.equal(await page.locator('sensor').count(), 0);
     assert.equal(await page.getByText('<sensor>').count(), 1);

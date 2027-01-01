@@ -46,12 +46,15 @@ static int receive(int fd, byte *buf, int len, int64_t until) {
 }
 
 // Keep only fields received during this window. Never refresh absent measurements.
-static void observe(struct device *d, const byte *ad, int len) {
+static void observe(struct device *d, const struct advertisement *ad) {
     d->seen = ms();
     d->reports++;
     json_object *sample = json_object_new_object();
-    const char *err = d->driver->decode(d, ad, len, sample);
+    const char *err = d->model && (!ad->model || strcmp(d->model, ad->model))
+                          ? "model"
+                          : d->driver->decode(d, ad->data, ad->len, sample);
     if (!err) {
+        d->model = ad->model;
         if (!d->pending)
             d->pending = json_object_new_object();
         json_object_object_foreach(sample, key, value) {
@@ -76,43 +79,75 @@ static void advertisement(int id, const byte *p, int n) {
         return;
     if (id == 2 && p[24] != 0) // fragmented extended advertisement
         return;
+    // Validate the whole report before accepting a reading. Manufacturer data
+    // may precede the complete local name. Never borrow a name from a prior scan.
+    struct advertisement ad = {0};
+    int manufacturers = 0;
     for (int k = offset + 1; k < n;) {
         int len = p[k++];
         if (!len || len > n - k)
             return;
-        for (int j = 0; j < tx.count; j++) {
-            struct device *d = tx.devices + j;
-            if (d->driver->decode && !memcmp(d->address, p + 1, 7) &&
-                d->driver->matches(p + k, len))
-                observe(d, p + k, len);
-        }
-        for (int i = 0; tx.found && drivers[i]; i++) {
-            if (!drivers[i]->matches(p + k, len))
-                continue;
-            char mac[18], key[24];
-            snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", p[6], p[5], p[4], p[3],
-                     p[2], p[1]);
-            snprintf(key, sizeof(key), "%s_%d", mac, p[7]);
-            json_object *previous = json_object_object_get(tx.found, key);
-            if (!previous && json_object_object_length(tx.found) >= MAX_DEVICES)
+        if (p[k] == 0x09) {
+            if (ad.name)
                 return;
-            json_object *o = json_object_new_object();
-            putstr(o, "address", mac);
-            putstr(o, "address_type", p[7] ? "random" : "public");
-            putstr(o, "driver", drivers[i]->id);
-            if (drivers[i]->decode) {
-                bool encrypted = p[k + 3] & (drivers[i] == &mibeacon ? 8 : 1);
-                if (previous &&
-                    json_object_get_boolean(json_object_object_get(previous, "encrypted")))
-                    encrypted = true;
-                json_object_object_add(o, "encrypted", json_object_new_boolean(encrypted));
-            }
-            putnum(o, "rssi", (int8_t)p[id == 1 ? 13 : 9]);
-            json_object_object_add(tx.found, key, o);
-            return;
+            ad.name = p + k + 1;
+            ad.name_len = len - 1;
+        } else if (p[k] == 0xff) {
+            manufacturers++;
+        } else if (p[k] == 0x02 || p[k] == 0x03) {
+            if (!(len & 1) || ad.uuids)
+                return;
+            ad.uuids = p + k + 1;
+            ad.uuid_len = len - 1;
         }
         k += len;
     }
+    const struct driver *match = NULL;
+    struct advertisement selected = {0};
+    for (int k = offset + 1; k < n; k += p[k] + 1) {
+        ad.data = p + k + 1;
+        ad.len = p[k];
+        if (ad.data[0] == 0xff && manufacturers != 1)
+            continue;
+        for (int i = 0; drivers[i]; i++) {
+            if (!drivers[i]->matches(&ad))
+                continue;
+            if (match) // Ambiguous report with more than one supported payload.
+                return;
+            match = drivers[i];
+            selected = ad;
+            break;
+        }
+    }
+    if (!match)
+        return;
+    for (int j = 0; match->decode && j < tx.count; j++) {
+        struct device *d = tx.devices + j;
+        if (d->driver == match && !memcmp(d->address, p + 1, 7))
+            observe(d, &selected);
+    }
+    if (!tx.found)
+        return;
+    char mac[18], key[24];
+    snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X", p[6], p[5], p[4], p[3], p[2], p[1]);
+    snprintf(key, sizeof(key), "%s_%d", mac, p[7]);
+    json_object *previous = json_object_object_get(tx.found, key);
+    if (!previous && json_object_object_length(tx.found) >= MAX_DEVICES)
+        return;
+    json_object *o = json_object_new_object();
+    putstr(o, "address", mac);
+    putstr(o, "address_type", p[7] ? "random" : "public");
+    putstr(o, "driver", match->id);
+    if (selected.model)
+        putstr(o, "model", selected.model);
+    if (match->decode) {
+        bool encrypted = selected.encrypted;
+        if (previous && !strcmp(json_object_get_string(json_object_object_get(previous, "driver")), match->id))
+            encrypted |= json_object_get_boolean(json_object_object_get(previous, "encrypted"));
+        json_object_object_add(o, "encrypted", json_object_new_boolean(encrypted));
+    }
+    putnum(o, "rssi", (int8_t)p[id == 1 ? 13 : 9]);
+    json_object_object_add(tx.found, key, o);
 }
 static void event(int cl, int id, const byte *p, int n) {
     if (cl == 5 && (tx.found || tx.devices))
@@ -264,6 +299,20 @@ static const char *collect(int fd, struct device *d, json_object *sample) {
         stopping = stop;
     return err;
 }
+static bool stop_scan(int fd) {
+    if (command(fd, 5, 5, NULL, 0))
+        return false;
+    // The MG21 can queue a final report behind the stop response. Closing
+    // the UART between its header and payload breaks the next hello. Keep
+    // parsing complete events until the line is quiet, with a bounded wait.
+    int64_t end = ms() + 500;
+    while (!stopping && ms() < end) {
+        int rc = frame(fd, -1, -1, ms() + 10);
+        if (rc != EVENT)
+            return rc == TIMEOUT;
+    }
+    return false;
+}
 static const char *discover(int fd, json_object *found) {
     byte params[] = {0, 16, 0, 16, 0}, start[] = {1, 2};
     tx.found = found;
@@ -288,7 +337,7 @@ static const char *discover(int fd, json_object *found) {
     }
     int stop = stopping;
     stopping = 0;
-    if (command(fd, 5, 5, NULL, 0))
+    if (!stop_scan(fd))
         rc = 1;
     if (stop)
         stopping = stop;

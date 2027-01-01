@@ -56,7 +56,7 @@ static bool authenticate(const byte *key, const byte *nonce, int ivlen, const by
     return ok;
 }
 
-static bool reading(json_object *o, const char *field, double value) {
+bool reading(json_object *o, const char *field, double value) {
     if (!isfinite(value) || json_object_object_get(o, field))
         return false;
     if ((!strcmp(field, "humidity") || !strcmp(field, "battery")) && (value < 0 || value > 100))
@@ -195,6 +195,7 @@ static bool mi_objects(json_object *o, const byte *p, int len) {
             if (n == 3 && !reading(o, "battery_mv", u16(p + 1)))
                 return false;
             break;
+        case 0x4801:
         case 0x4c01: {
             if (n != 4)
                 return false;
@@ -205,6 +206,7 @@ static bool mi_objects(json_object *o, const byte *p, int len) {
                 return false;
             break;
         }
+        case 0x4802:
         case 0x4c02:
             if (n != 1 || !reading(o, "humidity", p[0]))
                 return false;
@@ -218,12 +220,35 @@ static bool mi_objects(json_object *o, const byte *p, int len) {
     return json_object_object_length(o) != 0;
 }
 
-static bool bt_matches(const byte *ad, int n) {
-    return n >= 6 && ad[0] == 0x16 && u16(ad + 1) == 0xfcd2 && (ad[3] & 0xf8) == 0x40;
+static bool bt_matches(struct advertisement *report) {
+    const byte *ad = report->data;
+    if (report->len < 6 || ad[0] != 0x16 || u16(ad + 1) != 0xfcd2 || (ad[3] & 0xf8) != 0x40)
+        return false;
+    report->encrypted = ad[3] & 1;
+    return true;
 }
-static bool mi_matches(const byte *ad, int n) {
-    return n >= 8 && ad[0] == 0x16 && u16(ad + 1) == 0xfe95 && u16(ad + 5) == 0x055b &&
-           !(ad[3] & 0x80) && (ad[4] >> 4 == 4 || ad[4] >> 4 == 5);
+static bool mi_matches(struct advertisement *report) {
+    const byte *ad = report->data;
+    if (report->len < 8 || ad[0] != 0x16 || u16(ad + 1) != 0xfe95 || (ad[3] & 0x80) ||
+        (ad[4] >> 4 != 4 && ad[4] >> 4 != 5))
+        return false;
+    switch (u16(ad + 5)) {
+    case 0x055b:
+        report->model = "LYWSD03MMC";
+        break;
+    case 0x16e4:
+    case 0x2542:
+        report->model = "LYWSD02MMC";
+        break;
+    case 0x55b5:
+    case 0x5bea:
+        report->model = "MJWSD06MMC";
+        break;
+    default:
+        return false;
+    }
+    report->encrypted = ad[3] & 8;
+    return true;
 }
 
 static const struct field fields[] = {
@@ -317,4 +342,4 @@ static const char *decode(struct device *d, const byte *ad, int len, json_object
 
 const struct driver bthome = {"bthome", "BTHome v2", "BTHome", bt_matches, NULL, fields, decode};
 const struct driver mibeacon = {
-    "mibeacon", "LYWSD03MMC (MiBeacon)", "Xiaomi", mi_matches, NULL, fields, decode};
+    "mibeacon", "Xiaomi MiBeacon", "Xiaomi", mi_matches, NULL, fields, decode};

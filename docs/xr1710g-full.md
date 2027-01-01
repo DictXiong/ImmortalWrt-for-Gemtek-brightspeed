@@ -128,12 +128,25 @@ clients of `/dev/ttyS1` before using the gateway.
 
 | Driver | Method | Key policy |
 | --- | --- | --- |
-| `mibeacon` | Stock Xiaomi LYWSD03MMC (product 0x055B), MiBeacon v4/v5 broadcasts | Requires the device BindKey. Accepts only authenticated measurements. |
+| `mibeacon` | Stock Xiaomi LYWSD03MMC, LYWSD02MMC and MJWSD06MMC, MiBeacon v4/v5 broadcasts | Requires the device BindKey. Accepts only authenticated measurements. |
 | `bthome` | BTHome v2 broadcasts, including compatible custom firmware configured for BTHome | Plaintext only by default. Set `bindkey_file '1'` for encrypted data only. |
-| `lywsd03mmc` | Explicit active GATT polling of the stock Xiaomi sensor | No key file. Each poll opens a connection, subscribes to notifications and disconnects. |
+| `qingping` | Qingping format (0xFDCD) on CGG1, CGG3, CGD1, CGDK2, CGP1W, CGP23W, CGP22C and CGDN1 | Unencrypted. Omit the key. |
+| `govee` | Govee H5102, H5100 and H5075 complete reports with service UUID 0xEC88 | Unencrypted. Omit the key. |
+| `thermopro` | ThermoPro TP357 and TP359 complete reports | Unencrypted. Omit the key. |
+| `lywsd03mmc` | Explicit active GATT polling of the stock Xiaomi LYWSD03MMC | No key file. Each poll opens a connection, subscribes to notifications and disconnects. |
 
-The two passive drivers never connect, even on key errors. Both support
-temperature, relative humidity and battery level when present. BTHome also
+All five passive drivers listen without connecting, even on key errors.
+Govee and ThermoPro need the complete local name and manufacturer data in
+one report. Some devices, including versions of H5075, require an active
+scan to obtain these fields and may remain invisible. Scan results identify
+candidate models. Check for an accepted sample before relying on the sensor.
+An address match alone cannot authenticate an unencrypted broadcast.
+
+Passive drivers report temperature, relative humidity and battery level
+when present. ThermoPro battery levels are coarse estimates (1, 50 or 100%).
+Qingping may also report pressure (hPa), illuminance (lx), `co2` (ppm),
+`pm25` and `pm10` (µg/m³). Only CO₂ measurement tag 0x13 updates `co2`.
+The capability bitmap in tag 0x18 has no measurement value. BTHome
 supports voltage, low battery, pressure, illuminance and a second temperature.
 Unsupported BTHome object types cause the entire frame to be discarded.
 An unencrypted Xiaomi identification frame can identify the model without
