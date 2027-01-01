@@ -9,9 +9,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 TARGET = ROOT / 'target/linux/airoha'
-IMAGE = Path(os.environ['LED_ROOTFS']) if 'LED_ROOTFS' in os.environ else None
+IMAGE = Path(os.environ['LED_ROOTFS']).resolve() if 'LED_ROOTFS' in os.environ else None
 SERVICE = (IMAGE or ROOT / 'package/base-files/files') / 'etc/init.d/led'
 BOARDS = (IMAGE or TARGET / 'an7581/base-files') / 'etc/board.d/01_leds'
+PORTS = (IMAGE or TARGET / 'an7581/base-files') / 'lib/functions/port-leds.sh'
 
 
 class LedControl(unittest.TestCase):
@@ -44,7 +45,7 @@ class LedControl(unittest.TestCase):
         return d
 
     def isolated_service(self):
-        script = SERVICE.read_text()
+        script = SERVICE.read_text().replace('/lib/functions/port-leds.sh', str(PORTS))
         for prefix in ('/sys/', '/var/run/', '/usr/libexec/'):
             script = script.replace(prefix, str(self.root) + prefix)
         # sysfs wraps the active trigger in brackets on every read, even
@@ -110,7 +111,8 @@ config led 'custom'
                 rc = rc.replace('$IPKG_INSTROOT/lib/functions.sh', str(self.root / 'functions.sh'))
                 rc = rc.replace('$IPKG_INSTROOT/lib/functions/service.sh', str(IMAGE / 'lib/functions/service.sh'))
                 (self.root / 'rc').write_text(wrapper + rc)
-                (self.root / 'led').write_text(self.isolated_service())
+                (self.root / 'led').write_text('board_name() { echo gemtek,xr1710g; }\n' +
+                                               self.isolated_service())
                 result = subprocess.run([*self.shell, 'rc', './led', action, *params], cwd=self.root,
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -167,11 +169,46 @@ config led 'custom'
             self.assertEqual(cfg.read_bytes(), before)
             self.assertEqual(uci('changes'), '')
 
+            # Check the default and a user override together under rc.common.
+            green = self.led('lan3:green')
+            amber = self.led('lan3:amber')
+            for led in (green, amber):
+                for attr in ('tx', 'rx', 'link', 'link_1000'):
+                    (led / attr).write_text('0')
+            uci('set', 'system.activity=led')
+            uci('set', 'system.activity.sysfs=lan3:amber')
+            uci('set', 'system.activity.trigger=netdev')
+            uci('set', 'system.activity.dev=lan4')
+            uci('set', 'system.activity.mode=rx')
+            uci('commit', 'system')
+            unchanged = cfg.read_bytes()
+            invoke('reload')
+            invoke('turnoff', 'ports')
+            for led in (green, amber):
+                (led / 'trigger').write_text('[none]')
+                (led / 'device_name').write_text('')
+                for attr in ('tx', 'rx', 'link'):
+                    (led / attr).write_text('0')
+            invoke('turnon')
+            self.assertEqual((green / 'device_name').read_text().strip(), 'lan3')
+            self.assertEqual((green / 'link').read_text().strip(), '1')
+            self.assertEqual((amber / 'device_name').read_text().strip(), 'lan4')
+            self.assertEqual((amber / 'rx').read_text().strip(), '1')
+            self.assertEqual((amber / 'tx').read_text().strip(), '0')
+            self.assertEqual(cfg.read_bytes(), unchanged)
+            self.assertEqual(uci('changes'), '')
+            invoke('reload')
+            for led in (green, amber):
+                for f in led.iterdir():
+                    f.unlink()
+                led.rmdir()
+
     def service(self, off, name='', *, action='start', now='00:00', start='', end='',
-                status='', ports=''):
+                status='', ports='', board='', mock='', expected=0):
         script = self.isolated_service()
         script = """
 extra_command() { :; }
+board_name() { echo "$BOARD"; }
 uci() {
     case "$3" in
         'system.@system[-1].leds_off') echo "$OFF";;
@@ -199,13 +236,33 @@ config_get() {
     esac
 }
 config_get_bool() { config_get "$@"; }
-""" + script + '\n"$ACTION" "$NAME"\n'
-        env = dict(os.environ, NAME=name, ACTION=action, FROM=start, TO=end,
+""" + script + mock + '\n"$ACTION" "$NAME"\n'
+        env = dict(os.environ, BOARD='gemtek,' + board, NAME=name, ACTION=action, FROM=start, TO=end,
                    STATUS=status, PORTS=ports, NOW=now, OFF=str(int(off)) if isinstance(off, bool) else off)
         result = subprocess.run(self.shell, input=script, text=True, capture_output=True,
                                 cwd=self.root, env=env)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, expected, result.stderr)
         self.assertEqual(result.stderr, '')
+
+    def test_hardware_only_modes(self):
+        led = self.led('lan3:amber')
+        for attr in ('tx', 'rx'):
+            (led / attr).write_text('0')
+        # A driver may require both tx and rx. The kernel stores tx even
+        # though that single flag is not supported as a final mode.
+        mock = r"""
+echo() {
+    command echo "$@"
+    [ "${path##*/}:$1" != tx:1 ]
+}
+"""
+        (self.root / 'rules').write_text('activity lan3:amber lan3 tx rx\n')
+        self.service(False, mock=mock)
+        self.assertEqual((led / 'rx').read_text().strip(), '1')
+        self.assertFalse((self.run / 'led.retry').exists())
+        (self.root / 'rules').write_text('activity lan3:amber lan3 tx\n')
+        self.service(False, mock=mock, expected=1)
+        self.assertTrue((self.run / 'led.retry').exists())
 
     def test_schedule(self):
         status = self.led('green:status', brightness=1)
@@ -328,10 +385,53 @@ board_config_update() { :; }
 board_config_flush() { :; }
 ucidef_set_led_netdev() { echo "$1 $3 $4 $5"; }
 """)
+        script = script.replace('/lib/functions/port-leds.sh', str(PORTS))
         data = subprocess.check_output(self.shell, input=script, text=True,
                                        env=dict(os.environ, BOARD='gemtek,' + board))
         (self.root / 'rules').write_text(data)
         return [line.split() for line in data.splitlines()]
+
+    def test_missing_rules(self):
+        # A declarative system may have no LED sections. Simulate sysfs
+        # dropping the netdev attributes when zero detaches the trigger.
+        for board in ('xr1710g', 'xr1710g-ubi', 'w1700k-ubi', 'w1701k-ubi'):
+            with self.subTest(board=board):
+                rules = self.board_rules(board)
+                self.assertEqual(len(rules), 8 if board == 'w1700k-ubi' else 4)
+                (self.root / 'rules').write_text('')
+                leds = {}
+                for _, name, dev, *modes in rules:
+                    self.assertEqual(modes, ['link'] if 'green' in name else ['tx', 'rx'])
+                    led = self.led(name)
+                    leds[led] = (dev, modes)
+                    for key in ('link', 'link_1000', 'tx', 'rx'):
+                        (led / key).write_text('0')
+                for action in ('start', 'turnon'):
+                    if action == 'turnon':
+                        self.service(False, 'ports', action='turnoff', board=board)
+                        for led in leds:
+                            (led / 'trigger').write_text('[none]')
+                            (led / 'device_name').write_text('')
+                            for key in ('link', 'tx', 'rx'):
+                                (led / key).write_text('0')
+                    self.service(False, action=action, board=board)
+                    for led, (dev, modes) in leds.items():
+                        self.assertEqual((led / 'trigger').read_text().strip(), 'netdev')
+                        self.assertEqual((led / 'device_name').read_text().strip(), dev)
+                        for key in ('link', 'link_1000', 'tx', 'rx'):
+                            self.assertEqual((led / key).read_text().strip(), str(int(key in modes)))
+                green = next(led for led in leds if 'green' in led.name)
+                (self.root / 'rules').write_text(f'custom {green.name} other link_1000 rx\n')
+                self.service(False, action='reload', board=board)
+                self.assertEqual((green / 'device_name').read_text().strip(), 'other')
+                self.assertEqual((green / 'link_1000').read_text().strip(), '1')
+                self.assertEqual((green / 'link').read_text().strip(), '0')
+                for led in leds:
+                    for f in led.iterdir():
+                        f.unlink()
+                    led.rmdir()
+                for f in self.run.iterdir():
+                    f.unlink()
 
     def exercise(self, board, rtl_c=False):
         status = self.led('green:status', brightness=1)
@@ -347,20 +447,25 @@ ucidef_set_led_netdev() { echo "$1 $3 $4 $5"; }
                 phy_controls.append(control)
                 if board == 'w1701k-ubi':
                     for color in ('green', 'yellow'):
-                        led = self.led(f'{dev.name}:{color}:lan-{15-int(addr, 16)+1}', brightness=1)
+                        led = self.led(f'{dev.name}:{color}:lan-{15-int(addr, 16)+1}')
                         (led / 'device').symlink_to(dev)
         ports = {}
         for _, name, device, *modes in rules:
-            if not rtl_c and name.startswith('mt7530-'):
+            if not rtl_c and name.startswith('mt7530-') and board != 'w1701k-ubi':
                 continue
-            led = self.led(name)
+            led = self.leds / name
+            if not led.exists():
+                self.led(name)
             ports[led] = (device, modes)
             for key in ['link', 'link_10', 'link_100', 'link_1000', 'tx', 'rx', *modes]:
                 (led / key).write_text('1')
-        self.assertEqual(len(ports), 0 if board == 'w1701k-ubi' else 8 if rtl_c else 4)
+        self.assertEqual(len(ports), 8 if rtl_c else 4)
         self.service(False)
         self.assertTrue(all(not path.read_text() for path in phy_controls))
         for cold in (False, True):
+            for led in ports:
+                if (led / 'device').exists():
+                    (led / 'brightness').write_text('1')
             if cold:
                 for f in self.run.iterdir():
                     f.unlink()
@@ -374,6 +479,8 @@ ucidef_set_led_netdev() { echo "$1 $3 $4 $5"; }
             self.assertTrue(all(path.read_text().strip() == '1' for path in phy_controls))
             for led in self.leds.iterdir():
                 # Gated PHY outputs keep their own rules while masked.
+                if (led / 'device').exists():
+                    self.assertEqual((led / 'trigger').read_text().strip(), 'netdev')
                 expected = '1' if (led / 'device').exists() else '0'
                 self.assertEqual((led / 'brightness').read_text().strip(), expected)
             (radio / 'trigger').write_text('[none]')

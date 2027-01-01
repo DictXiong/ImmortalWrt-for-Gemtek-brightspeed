@@ -264,6 +264,14 @@ package workflow.
 
 ## LED control
 
+On XR1710G, W1700K and W1701K, green stays on while the port has
+link. Amber flashes on transmit or receive and stays off at idle.
+Both LEDs are dark without link. Color is independent of link speed.
+On ports exposed through the Linux LED class, an existing UCI rule
+for a particular LED takes precedence, including after an upgrade.
+If the system configuration omits a port LED, the service reapplies
+its board rule on startup and restore without writing to UCI.
+
 Open **System → LED Configuration**. Select **Status and Wi-Fi LEDs**,
 **Ethernet port LEDs**, or both. Choose a mode and click **Save & Apply**.
 
@@ -294,7 +302,7 @@ normal operation. The value `schedule` uses `leds_start` and `leds_end`
 the system configuration and run `reload_config` to update the LED service
 and scheduler. No crontab changes are needed.
 
-XR1710G and W1700K with RTL8261N use a PHY output mask for the two
+XR1710G with RTL8261BE and W1700K with RTL8261N use a PHY output mask for the two
 high-speed ports. W1701K masks the EN8811H outputs while retaining
 hardware triggers. The remaining LEDs, including the W1700K RTL8261CE
 variant, use Linux LED class devices and the configured LED rules.

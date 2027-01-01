@@ -1,0 +1,69 @@
+net: phy: initialise AN7581 LED state and set Gemtek 10G LED functions
+
+AN7581 can inherit active LED rules even when the LED class reports
+zero brightness. Seed the state used by the first brightness_set(0).
+
+The RTL8261BE/N ports have no LED class devices. Use the same VEND1
+parallel outputs as the recovery image on these boards. Keep a muted
+port dark across PHY reinitialisation and leave the saved mask intact.
+
+--- a/drivers/net/phy/mediatek/mtk-ge-soc.c
++++ b/drivers/net/phy/mediatek/mtk-ge-soc.c
+@@ -1434,6 +1434,7 @@ static int an7581_phy_probe(struct phy_device *phydev)
+ 		return -ENOMEM;
+ 
+ 	phydev->priv = priv;
++	mtk_phy_leds_state_init(phydev);
+ 
+ 	return 0;
+ }
+--- a/drivers/net/phy/realtek/realtek_main.c
++++ b/drivers/net/phy/realtek/realtek_main.c
+@@ -3467,6 +3467,37 @@ static struct attribute *rtl826x_led_attrs[] = {
+ };
+ ATTRIBUTE_GROUPS(rtl826x_led);
+ 
++static int rtl8261_gemtek_leds(struct phy_device *phydev, bool muted)
++{
++	const u16 speeds = BIT(8) | BIT(7) | BIT(6) | BIT(4) | BIT(2) | BIT(0);
++	const u16 link = BIT(9), activity = BIT(3) | BIT(2);
++	int output, ret;
++
++	if (phydev->drv->match_phy_device != rtl8261be_match_phy_device &&
++	    phydev->drv->match_phy_device != rtl8261n_match_phy_device)
++		return 0;
++	if (!of_machine_is_compatible("gemtek,xr1710g") &&
++	    !of_machine_is_compatible("gemtek,xr1710g-ubi") &&
++	    !of_machine_is_compatible("gemtek,w1700k-ubi"))
++		return 0;
++
++	/* LED2 is amber and LED4 is green. Keep polarity and timing. */
++	for (output = 2; output <= 4; output += 2) {
++		u16 mode = output == 2 ? activity : link;
++
++		ret = phy_led_write_bits(phydev, MDIO_MMD_VEND1, 21 + 2 * output,
++					 speeds, speeds);
++		if (ret)
++			return ret;
++		ret = phy_led_write_bits(phydev, MDIO_MMD_VEND1, 22 + 2 * output,
++					 link | activity, muted ? 0 : mode);
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
+ static int rtl826x_config_init(struct phy_device *phydev)
+ {
+ 	struct rtl826x_priv *priv = phydev->priv;
+@@ -3518,6 +3549,9 @@ static int rtl826x_config_init(struct phy_device *phydev)
+ 	if (ret)
+ 		return ret;
+ 
++	if (rtl8261_gemtek_leds(phydev, priv->led_mask.off))
++		phydev_warn(phydev, "Could not set port LED functions\n");
++
+ 	if (priv->led_mask.off && rtl826x_mask_leds(phydev, true))
+ 		phydev_warn(phydev, "Could not reapply LED mask\n");
+ 

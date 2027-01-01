@@ -14,6 +14,29 @@ struct phy_led_mask {
 	u16 saved[6];
 };
 
+static inline int phy_led_write_bits(struct phy_device *phydev, int mmd, u16 reg,
+				     u16 mask, u16 bits)
+{
+	int val, ret;
+
+	/* Reject floating-bus reads before a read/modify/write. */
+	guard(mutex)(&phydev->mdio.bus->mdio_lock);
+	val = __phy_read_mmd(phydev, mmd, reg);
+	if (val < 0 || val == 0xffff)
+		return val < 0 ? val : -EIO;
+	if ((val & mask) == bits)
+		return 0;
+
+	ret = __phy_write_mmd(phydev, mmd, reg, (val & ~mask) | bits);
+	if (ret < 0)
+		return ret;
+
+	val = __phy_read_mmd(phydev, mmd, reg);
+	if (val < 0 || val == 0xffff || (val & mask) != bits)
+		return val < 0 ? val : -EIO;
+	return 0;
+}
+
 static inline int phy_led_mask_update(struct phy_device *phydev,
 				      struct phy_led_mask *state, bool off,
 				      int mmd, u16 first, unsigned int count, u16 mask)
@@ -44,21 +67,9 @@ static inline int phy_led_mask_update(struct phy_device *phydev,
 		u16 bits = off ? 0 : state->saved[i];
 		u16 reg = first + 2 * i;
 
-		/* Reject floating-bus reads before a read/modify/write. */
-		guard(mutex)(&phydev->mdio.bus->mdio_lock);
-		val = __phy_read_mmd(phydev, mmd, reg);
-		if (val < 0 || val == 0xffff)
-			return val < 0 ? val : -EIO;
-		if ((val & mask) == bits)
-			continue;
-
-		ret = __phy_write_mmd(phydev, mmd, reg, (val & ~mask) | bits);
-		if (ret < 0)
+		ret = phy_led_write_bits(phydev, mmd, reg, mask, bits);
+		if (ret)
 			return ret;
-
-		val = __phy_read_mmd(phydev, mmd, reg);
-		if (val < 0 || val == 0xffff || (val & mask) != bits)
-			return val < 0 ? val : -EIO;
 	}
 
 	state->off = off;
